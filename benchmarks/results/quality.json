@@ -1,0 +1,74 @@
+[
+  {
+    "sample": "15w-1.5x.mp3",
+    "run": "final",
+    "duration": 2.8924375,
+    "edits": 0,
+    "longest_pause_ms": 240,
+    "reference_words": 15,
+    "transcript": "Yes, the new recording is ready, and you can play it again from this conversation."
+  },
+  {
+    "sample": "15w-2.0x.mp3",
+    "run": "final",
+    "duration": 2.171125,
+    "edits": 0,
+    "longest_pause_ms": 180,
+    "reference_words": 15,
+    "transcript": "Yes, the new recording is ready, and you can play it again from this conversation."
+  },
+  {
+    "sample": "115w-1.5x.mp3",
+    "run": "final",
+    "duration": 23.114,
+    "edits": 1,
+    "longest_pause_ms": 420,
+    "reference_words": 115,
+    "transcript": "Yes, the morning train follows the river through the valley and stops at a small village. When you reach the station, take the path across the bridge and follow the blue signs. There is a quiet garden behind the library where you can sit and read. If it rains, the cafe next door has a covered terrace with a view of the hills. On the way back, leave enough time to visit the market and pick up some fresh bread. The last train leaves at 6, so check the time before you walk down to the river. You can buy your ticket at the station or use the ticket you purchased online earlier this week."
+  },
+  {
+    "sample": "115w-2.0x.mp3",
+    "run": "final",
+    "duration": 17.33,
+    "edits": 2,
+    "longest_pause_ms": 300,
+    "reference_words": 115,
+    "transcript": "Yes, the morning train follows the river through the valley and stops a small village. When you reach the station, take the path across the bridge and follow the blue signs. There is a quiet garden behind the library where you can sit and read. If it rains, the cafe next door has a covered terrace with a view of the hills. On the way back, leave enough time to visit the market and pick up some fresh bread. The last train leaves at 6, so check the time before you walk down to the river. You can buy your ticket at the station or use the ticket you purchased online earlier this week."
+  },
+  {
+    "sample": "15w-1.5x.mp3",
+    "run": "mini-before",
+    "duration": 2.8924375,
+    "edits": 0,
+    "longest_pause_ms": 240,
+    "reference_words": 15,
+    "transcript": "Yes, the new recording is ready, and you can play it again from this conversation."
+  },
+  {
+    "sample": "15w-2.0x.mp3",
+    "run": "mini-before",
+    "duration": 2.171125,
+    "edits": 0,
+    "longest_pause_ms": 180,
+    "reference_words": 15,
+    "transcript": "Yes, the new recording is ready, and you can play it again from this conversation."
+  },
+  {
+    "sample": "115w-1.5x.mp3",
+    "run": "mini-before",
+    "duration": 21.7298125,
+    "edits": 1,
+    "longest_pause_ms": 380,
+    "reference_words": 115,
+    "transcript": "Yes, the morning train follows the river through the valley and stops at a small village. When you reach the station, take the path across the bridge and follow the blue signs. There's a quiet garden behind the library where you can sit and read. If it rains, the cafe next door has a covered terrace with a view of the hills. On the way back, leave enough time to visit the market and pick up some fresh bread. The last train leaves at six, so check the time before you walk down to the river. You can buy your ticket at the station or use the ticket you purchased online earlier this week."
+  },
+  {
+    "sample": "115w-2.0x.mp3",
+    "run": "mini-before",
+    "duration": 16.2825,
+    "edits": 4,
+    "longest_pause_ms": 300,
+    "reference_words": 115,
+    "transcript": "Yes, the morning train follows the river through the valley and stops at a small village. When you reach the station, take a path across the bridge and follow the blue signs. There's a quiet garden behind the library where you can sit and read. If it rains, the cafe next door has a covered terrace with a view of the hills. On the way back, leave enough time to visit the market and pick up some fresh red. The last train leaves at 6, so check the time before you walk down to the river. You can buy your ticket at the station or use the ticket you purchased online earlier this week."
+  }
+]

@@ -16,3 +16,7 @@ models/
 recordings/
 IDEAS.md
 launch-video/
+/remote/
+/pilot-remote/
+/pilot-compiled/
+/t3/

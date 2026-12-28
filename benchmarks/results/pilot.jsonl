@@ -1,0 +1,15 @@
+{"preload": 1.5422701835632324e-06}
+{"cold": true, "voice": "everly", "words": 15, "receipt": 0.2454015421681106, "page": 0.24892650032415986, "first_pcm": 0.5137087092734873, "get_to_signal": 0.2648657918907702, "complete": 0.54959895927459, "bytes": 24380, "stream_deficit": 0}
+{"cold": false, "voice": "everly", "words": 15, "receipt": 0.26103900000452995, "page": 0.2649434576742351, "first_pcm": 0.3947958326898515, "get_to_signal": 0.12991179199889302, "complete": 0.4306770828552544, "bytes": 24380, "stream_deficit": 0}
+{"cold": false, "voice": "everly", "words": 9, "receipt": 0.25508095882833004, "page": 0.2596074170432985, "first_pcm": 0.3334208750165999, "get_to_signal": 0.07386029185727239, "complete": 0.3643359998241067, "bytes": 16388, "stream_deficit": 0}
+{"cold": false, "voice": "everly", "words": 17, "receipt": 0.2498477092012763, "page": 0.2545039998367429, "first_pcm": 0.3759825839661062, "get_to_signal": 0.12152741709724069, "complete": 0.41053004190325737, "bytes": 24764, "stream_deficit": 0}
+{"cold": false, "voice": "everly", "words": 115, "receipt": 0.2563474578782916, "page": 0.2610931657254696, "first_pcm": 0.5261085829697549, "get_to_signal": 0.26509854244068265, "complete": 1.2894012499600649, "bytes": 159740, "stream_deficit": 0}
+{"cold": false, "voice": "juniper", "words": 15, "receipt": 0.2402959167957306, "page": 0.2448442499153316, "first_pcm": 0.3775019580498338, "get_to_signal": 0.13281841715797782, "complete": 0.4115897919982672, "bytes": 23804, "stream_deficit": 0}
+{"cold": false, "voice": "noa", "words": 9, "receipt": 0.25742383394390345, "page": 0.26035370863974094, "first_pcm": 0.8390582916326821, "get_to_signal": 0.5787545000202954, "complete": 0.8762745838612318, "bytes": 32804, "stream_deficit": 0}
+{"cold": false, "voice": "everly", "words": 10, "receipt": 0.2363537922501564, "page": 0.24045887496322393, "first_pcm": 0.5984676671214402, "get_to_signal": 0.3580575422383845, "complete": 0.6335199591703713, "bytes": 22940, "stream_deficit": 0}
+{"cold": false, "voice": "af_heart", "words": 15, "receipt": 0.26513695903122425, "page": 0.26873541669920087, "first_pcm": 2.0256176670081913, "get_to_signal": 1.7569323750212789, "complete": 2.058935083914548, "bytes": 23228, "stream_deficit": 0}
+{"cold": false, "voice": "F1", "words": 15, "receipt": 0.241800167132169, "page": 0.24641995783895254, "first_pcm": 3.279903542250395, "get_to_signal": 3.0335323340259492, "complete": 3.3164329170249403, "bytes": 23948, "stream_deficit": 0}
+{"cache_audio_bytes": 376376, "recipe_bytes": 2410, "embed_bytes": 15710}
+{"overlap_words": 115, "receipt": 0.27510891715064645, "first_pcm": 0.68510075006634, "stream_deficit": 0, "complete": 1.5998512501828372}
+{"overlap_words": 9, "receipt": 0.30462558288127184, "first_pcm": 0.4453071248717606, "stream_deficit": 0, "complete": 0.7492815828882158}
+{"cancel_receipt": 0.3276363331824541}

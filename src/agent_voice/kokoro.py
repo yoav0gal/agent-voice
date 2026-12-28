@@ -8,7 +8,9 @@ import tempfile
 import threading
 import time
 import urllib.request
+import zipfile
 from collections.abc import Callable, Iterator
+from functools import cache
 from pathlib import Path
 from typing import Protocol
 
@@ -17,7 +19,17 @@ from filelock import FileLock
 from numpy.typing import NDArray
 
 from .audio import change_tempo
+from .chunking import plan_chunks
 from .config import DEFAULT_VOICE, MAX_SPEED, MIN_SPEED
+from .kokoro_catalog import (
+    DEFAULT_KOKORO_VARIANT,
+    KOKORO_DISPLAY_NAME,
+    KOKORO_MODEL_ID,
+    KOKORO_VARIANTS,
+    RELEASE_BASE,
+    _MODEL_ASSETS,
+    _VOICES_ASSET,
+)
 from .model import (
     LanguageCatalog,
     ModelCapability,
@@ -34,42 +46,13 @@ from .model import (
     VoiceCatalog,
 )
 from .paths import model_dir
+from .pronunciation import espeak_options
 
-KOKORO_MODEL_ID = "kokoro"
-KOKORO_DISPLAY_NAME = "Kokoro-82M"
 KOKORO_RUNTIME_NAME = "kokoro-onnx"
 KOKORO_NATURAL_SPEED = 1.0
 KOKORO_MAX_TEXT_CHARACTERS = 50_000
 # Voice styles are indexed by token count, so the 510-row table ends at 509.
 KOKORO_MAX_PHONEMES = 509
-DEFAULT_KOKORO_VARIANT = "int8"
-RELEASE_BASE = (
-    "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0"
-)
-
-_MODEL_ASSETS = {
-    "int8": (
-        "kokoro-v1.0.int8.onnx",
-        92_361_271,
-        "6e742170d309016e5891a994e1ce1559c702a2ccd0075e67ef7157974f6406cb",
-    ),
-    "fp16": (
-        "kokoro-v1.0.fp16.onnx",
-        177_464_787,
-        "c1610a859f3bdea01107e73e50100685af38fff88f5cd8e5c56df109ec880204",
-    ),
-    "full": (
-        "kokoro-v1.0.onnx",
-        325_532_387,
-        "7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5",
-    ),
-}
-_VOICES_ASSET = (
-    "voices-v1.0.bin",
-    28_214_398,
-    "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d",
-)
-KOKORO_VARIANTS = tuple(_MODEL_ASSETS)
 KOKORO_LANGUAGES = (
     ("American English", "en-us", "a"),
     ("British English", "en-gb", "b"),
@@ -81,6 +64,9 @@ KOKORO_LANGUAGES = (
     ("Italian", "it", "i"),
     ("Brazilian Portuguese", "pt-br", "p"),
 )
+
+_CATALOG_TAGS = frozenset(tag for _, tag, _ in KOKORO_LANGUAGES)
+_ESPEAK_INIT_LOCK = threading.Lock()
 
 Asset = tuple[str, int, str]
 
@@ -108,6 +94,7 @@ class KokoroAdapter:
         selection: ModelSelection | None = None,
         *,
         runtime_factory: RuntimeFactory | None = None,
+        local_only: bool = False,
     ) -> None:
         requested = selection or ModelSelection(KOKORO_MODEL_ID, DEFAULT_KOKORO_VARIANT)
         if requested.model_id != KOKORO_MODEL_ID:
@@ -124,6 +111,8 @@ class KokoroAdapter:
         self._runtime_factory = runtime_factory or _load_runtime
         self._uses_default_runtime = runtime_factory is None
         self._runtime: _KokoroRuntime | None = None
+        self._voice_names: frozenset[str] | None = None
+        self._local_only = local_only
         self._prepared = False
         self._setup_lock = threading.Lock()
         self._load_lock = threading.Lock()
@@ -143,7 +132,13 @@ class KokoroAdapter:
     def setup(self, *, force: bool = False) -> SetupReceipt:
         model, voices = self._asset_paths()
         with self._setup_lock:
-            if not self._prepared or force:
+            if self._local_only and not self._prepared:
+                if not self.assets_ready():
+                    raise RuntimeError(
+                        "Install the Kokoro assets before starting the pilot"
+                    )
+                self._prepared = True
+            if not self._local_only and (not self._prepared or force):
                 model.parent.mkdir(parents=True, exist_ok=True)
                 _download_asset(_MODEL_ASSETS[self.variant], model, force)
                 _download_asset(_VOICES_ASSET, voices, force)
@@ -151,6 +146,7 @@ class KokoroAdapter:
                 if force:
                     with self._load_lock:
                         self._runtime = None
+                        self._voice_names = None
             return SetupReceipt(
                 (
                     PreparedArtifact("Ready", model),
@@ -160,7 +156,7 @@ class KokoroAdapter:
 
     def status(self) -> ModelStatus:
         runtime_check = self._runtime_check()
-        assets_ready = self._assets_ready()
+        assets_ready = self.assets_ready()
         model_path, _ = self._asset_paths()
         model_check = ModelCheck(
             "model",
@@ -187,7 +183,7 @@ class KokoroAdapter:
 
     def voice_catalog(self) -> VoiceCatalog:
         self.setup()
-        voices = tuple(NamedVoice(name) for name in self._get_runtime().get_voices())
+        voices = tuple(NamedVoice(name) for name in sorted(self._known_voices()))
         return VoiceCatalog(
             named=voices,
             default=NamedVoice(DEFAULT_VOICE),
@@ -201,6 +197,15 @@ class KokoroAdapter:
                 for name, tag, prefix in KOKORO_LANGUAGES
             ),
         )
+
+    def preload(self) -> None:
+        """Prepare the runtime before serving, without generating throwaway audio."""
+        self.setup()
+        self._get_runtime()
+
+    def validate(self, request: SynthesisRequest) -> None:
+        """Validate a request without waiting on inference or loading ORT when possible."""
+        self._validate_request(request)
 
     def synthesize(self, request: SynthesisRequest) -> Speech:
         text, runtime, voice, language = self._prepare_request(request)
@@ -226,18 +231,17 @@ class KokoroAdapter:
                     lang=language,
                 )
             )
-            while True:
-                started = time.perf_counter()
+        while True:
+            started = time.perf_counter()
+            with self._inference_lock:
                 try:
                     samples, sample_rate = next(chunks)
                 except StopIteration:
                     break
-                samples = change_tempo(samples, sample_rate, float(request.speed))
-                yield Speech(samples, sample_rate, time.perf_counter() - started)
+            samples = change_tempo(samples, sample_rate, float(request.speed))
+            yield Speech(samples, sample_rate, time.perf_counter() - started)
 
-    def _prepare_request(
-        self, request: SynthesisRequest
-    ) -> tuple[str, _KokoroRuntime, str, str]:
+    def _validate_request(self, request: SynthesisRequest) -> tuple[str, str, str]:
         text = request.text.strip()
         if not text:
             raise ValueError("Text cannot be empty")
@@ -266,12 +270,47 @@ class KokoroAdapter:
         if not language:
             raise ValueError("Language tag must not be empty")
 
-        self.setup()
-        runtime = self._get_runtime()
-        if voice not in runtime.get_voices():
+        if (
+            self._uses_default_runtime
+            and language not in _CATALOG_TAGS
+            and language not in _espeak_languages()
+        ):
+            raise ValueError(f"Unsupported language '{language}'")
+        if voice not in self._known_voices():
             raise ValueError(f"Unknown voice '{voice}'")
 
+        return text, voice, language
+
+    def _prepare_request(
+        self, request: SynthesisRequest
+    ) -> tuple[str, _KokoroRuntime, str, str]:
+        text, voice, language = self._validate_request(request)
+        self.setup()
+        runtime = self._get_runtime()
         return text, runtime, voice, language
+
+    def _known_voices(self) -> frozenset[str]:
+        cached = self._voice_names
+        if cached is not None:
+            return cached
+        runtime = self._runtime
+        if runtime is not None:
+            voices = frozenset(runtime.get_voices())
+            self._voice_names = voices
+            return voices
+        if self._uses_default_runtime:
+            _, voices_path = self._asset_paths()
+            if not voices_path.is_file():
+                self.setup()
+            if voices_path.is_file():
+                names = _read_voice_names(voices_path)
+                if names:
+                    self._voice_names = names
+                    return names
+        self.setup()
+        voices = frozenset(self._get_runtime().get_voices())
+        self._voice_names = voices
+        return voices
 
     @property
     def variant(self) -> str:
@@ -293,6 +332,9 @@ class KokoroAdapter:
             with self._load_lock:
                 if self._runtime is None:
                     model, voices = self._asset_paths()
+                    if self._uses_default_runtime:
+                        # Complete process-wide eSpeak setup before any inference.
+                        _espeak_languages()
                     self._runtime = self._runtime_factory(model, voices)
         return self._runtime
 
@@ -303,33 +345,131 @@ class KokoroAdapter:
             directory / _VOICES_ASSET[0],
         )
 
-    def _assets_ready(self) -> bool:
+    def assets_ready(self) -> bool:
         model, voices = self._asset_paths()
         return _valid_asset(model, _MODEL_ASSETS[self.variant]) and _valid_asset(
             voices, _VOICES_ASSET
         )
 
 
+def _espeak_languages() -> frozenset[str]:
+    # Validation can overlap preload or another validator. Serialize cache
+    # misses because Tokenizer configures process-wide native library paths.
+    with _ESPEAK_INIT_LOCK:
+        return _load_espeak_languages()
+
+
+@cache
+def _load_espeak_languages() -> frozenset[str]:
+    from kokoro_onnx.tokenizer import Tokenizer
+    from phonemizer.backend import EspeakBackend
+
+    Tokenizer(**espeak_options())
+    return frozenset(EspeakBackend.supported_languages())
+
+
+def _cpu_intra_op_threads(model_path: Path | None = None) -> int:
+    """Choose CPU intra-op thread count tuned for Kokoro ONNX inference."""
+    override = os.environ.get("AGENT_VOICE_ORT_THREADS")
+    if override is not None:
+        try:
+            parsed = int(override)
+        except ValueError:
+            parsed = 0
+        if parsed > 0:
+            return parsed
+    cpu_count = os.cpu_count() or 4
+    is_int8 = model_path is not None and ".int8." in model_path.name
+    if is_int8:
+        if cpu_count >= 8:
+            return min(6, cpu_count - 2)
+        return max(1, cpu_count)
+    if cpu_count >= 8:
+        return min(8, cpu_count - 2)
+    return max(1, cpu_count)
+
+
+def _read_voice_names(voices_path: Path) -> frozenset[str]:
+    try:
+        with zipfile.ZipFile(voices_path) as archive:
+            names = [
+                name[:-4] if name.endswith(".npy") else name
+                for name in archive.namelist()
+                if name and not name.endswith("/")
+            ]
+    except (OSError, zipfile.BadZipFile):
+        return frozenset()
+    return frozenset(names)
+
+
+def _append_pause(
+    samples: NDArray[np.floating], sample_rate: int, pause_seconds: float
+) -> NDArray[np.float32]:
+    audio = np.asarray(samples, dtype=np.float32).reshape(-1)
+    if pause_seconds <= 0:
+        return audio
+    pause_samples = int(round(pause_seconds * sample_rate))
+    if pause_samples <= 0:
+        return audio
+    return np.concatenate((audio, np.zeros(pause_samples, dtype=np.float32)))
+
+
 def _load_runtime(model: Path, voices: Path) -> _KokoroRuntime:
+    import onnxruntime as ort
     from kokoro_onnx import Kokoro
 
     class AgentVoiceKokoro(Kokoro):
+        _style_cache: dict[str, NDArray[np.float32]]
+
+        def _init_optimizations(self) -> None:
+            self._style_cache = {}
+
         @staticmethod
         def _split_phonemes(phonemes: str) -> list[str]:
             return _split_phonemes(phonemes)
 
+        def get_voice_style(self, name: str) -> NDArray[np.float32]:
+            cached = self._style_cache.get(name)
+            if cached is None:
+                cached = np.asarray(self.voices[name], dtype=np.float32)
+                self._style_cache[name] = cached
+            return cached
+
         def create_chunks(self, text: str, *, voice: str, speed: float, lang: str):
             phonemes = self.tokenizer.phonemize(text, lang)
-            for chunk in _split_phonemes(phonemes):
-                yield self.create(
-                    chunk,
+            if not phonemes:
+                return
+            for chunk in plan_chunks(phonemes, KOKORO_MAX_PHONEMES):
+                samples, sample_rate = self.create(
+                    chunk.phonemes,
                     voice=voice,
                     speed=speed,
                     lang=lang,
                     is_phonemes=True,
                 )
+                yield (
+                    _append_pause(samples, sample_rate, chunk.pause_seconds),
+                    sample_rate,
+                )
 
-    return AgentVoiceKokoro(str(model), str(voices))
+    session_options = ort.SessionOptions()
+    session_options.intra_op_num_threads = _cpu_intra_op_threads(model)
+    session_options.inter_op_num_threads = 1
+    session_options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    session_options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    session_options.enable_mem_pattern = True
+    session_options.enable_cpu_mem_arena = True
+    session_options.add_session_config_entry("session.set_denormal_as_zero", "1")
+    session_options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+
+    env_provider = os.getenv("ONNX_PROVIDER")
+    providers = [env_provider] if env_provider else ["CPUExecutionProvider"]
+    session = ort.InferenceSession(
+        str(model), sess_options=session_options, providers=providers
+    )
+    runtime = AgentVoiceKokoro.from_session(session, str(voices), **espeak_options())
+    runtime._init_optimizations()
+    return runtime
 
 
 def _split_phonemes(phonemes: str) -> list[str]:

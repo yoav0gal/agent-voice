@@ -31,49 +31,37 @@ Choose the mode from the user's request:
    - **Non-prose:** translate formatting and read tables naturally. Explain code
      or visuals when useful; otherwise briefly introduce them ("Here is the
      code" or "See the diagram below") and continue.
-3. Set `LABEL` to `SR`. When a thread title is already available, use
-   `<title> - SR`.
-4. Create the recording with the configured voice, speed, and format. On
-   Antigravity App, follow the special
-   [recording and delivery instructions](references/delivery/antigravity.md).
+3. Record first. Submit the text once via stdin. In **T3 Code**, use the
+   command below. The CLI chooses the configured synthesis host, voice and
+   speed. For other apps follow the delivery instructions below.
 
    ```sh
-   agent-voice speak "$RESPONSE_AS_TEXT" --label "$LABEL" --wait
+   agent-voice speak --t3 --label "SR" <<'SPEECH'
+   Replace this line with the read-aloud text.
+   SPEECH
    ```
 
-   For long responses, create a unique file in the system temporary directory.
-   The operating system handles cleanup.
+4. Put the recording first and retain the **complete written answer**
+   underneath, including code, tables and links. In Previous mode a brief
+   confirmation is enough. If speech fails, send the written answer now.
+   Mention the failure briefly. Never submit the same text again on a timeout.
 
-   ```sh
-   agent-voice speak --label "$LABEL" --wait < "$RESPONSE_AS_TEXT_FILE"
-   ```
+## Delivery
 
-   On OpenCode Desktop and T3 Code, omit `--wait` and go straight to the
-   delivery reference.
+**T3 Code.** Follow [T3 delivery](references/delivery/t3-code.md).
+Show one inline HTML player for desktop and phone. If the thread requires
+the HTML string, pass it directly between tools. Use native MP3 only on
+request or when the player fails. Reuse the same recording throughout.
 
-5. Place the audio above the written response or `Previous` confirmation. Use
-   the first matching delivery reference:
-   - Antigravity App: [antigravity.md](references/delivery/antigravity.md)
-   - OpenCode Desktop: [opencode-desktop.md](references/delivery/opencode-desktop.md)
-   - T3 Code: [t3-code.md](references/delivery/t3-code.md)
-   - Other (ChatGPT Desktop, formerly Codex): [default.md](references/delivery/default.md)
+**Other apps.** Omit `--t3`. Follow the instructions for
+[OpenCode](references/delivery/opencode-desktop.md) or
+[Antigravity](references/delivery/antigravity.md). For a local desktop
+attachment add `--wait` and use [default delivery](references/delivery/default.md).
+For remote generation, omit `--wait` and share the private HTTPS player link.
 
-For speaker playback, add `-p` and continue after the result reports
-`playback.state: "started"`. Add `--play-after SECONDS` to schedule it without
-blocking. On synthesis failure, send the written response with a brief
-failure note.
-
-## Remote delivery
-
-Remote delivery requires Agent Voice 0.10.0 or newer. Run `agent-voice update`
-if an installed version does not recognize `--viewer-base-url`.
-
-When `delivery.browser_url` uses HTTPS, or generation runs on another machine,
-return the HTTPS player URL as `[Listen](URL)`. This takes precedence over the
-local delivery examples. Local file paths and desktop controls refer to the generating
-machine; omit them from remote delivery. Do not use `-p` to play on that machine
-unless the user asks. A localhost URL needs a configured private proxy and
-`agent-voice config --viewer-base-url HTTPS_ORIGIN` before remote delivery works.
+For explicitly requested local speaker playback, omit `--t3` and use
+`-p` or `--play-after SECONDS`. Add `--local` on a remote-enabled CLI.
+Never play on the generating host unless the user requests it.
 
 ## Setup
 

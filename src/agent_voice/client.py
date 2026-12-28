@@ -14,10 +14,10 @@ from urllib.parse import urlparse
 from filelock import FileLock, Timeout as FileLockTimeout
 
 from .audio import write_audio_bytes
+from .config import DEFAULT_SERVICE_URL as DEFAULT_SERVICE_URL
 from .model import ModelSelection, Recording
-from .paths import project_root
+from .paths import pending_generation_path, project_root, streaming_pcm_path
 
-DEFAULT_SERVICE_URL = "http://127.0.0.1:8765"
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
@@ -293,9 +293,12 @@ def request_speech_background(
         urllib.error.URLError,
         json.JSONDecodeError,
     ) as error:
-        raise ServiceUnavailable(
-            f"background speech request failed: {error}"
-        ) from error
+        if not _service_owns_generation(service_url, destination):
+            raise ServiceUnavailable(
+                f"background speech request failed: {error}"
+            ) from error
+        payload = {"state": "started", "recording": destination.name}
+        status = 202
     if (
         status != 202
         or not isinstance(payload, dict)
@@ -316,6 +319,30 @@ def request_speech_background(
         generation_seconds=None,
         backend="service",
     )
+
+
+def _service_owns_generation(service_url: str, destination: Path) -> bool:
+    """Decide whether a request without a response is still being generated.
+
+    Falling back while the service works would generate the same speech twice.
+    """
+    pending = pending_generation_path(destination)
+    try:
+        health_check(service_url, timeout=0.5)
+    except ServiceUnavailable as error:
+        reason = getattr(error.__cause__, "reason", error.__cause__)
+        # A reset or a slow health check does not prove the service died.
+        if isinstance(reason, ConnectionRefusedError) and pending.is_file():
+            pending.unlink(missing_ok=True)
+            streaming_pcm_path(destination).unlink(missing_ok=True)
+            return False
+    if pending.is_file():
+        return True
+    # No longer pending: a non-empty recording finished; otherwise it failed.
+    try:
+        return destination.stat().st_size > 0
+    except OSError:
+        return False
 
 
 def stop_service(service_url: str, timeout: float = 2.0) -> bool:

@@ -45,19 +45,18 @@ blocking.
 ## Deliver
 
 Use [default.md](references/delivery/default.md) immediately after `speak`
-returns a receipt with generation.state: "started"
+returns a local receipt.
 
 ## Remote delivery
 
-Remote delivery requires Agent Voice 0.10.0 or newer. Run `agent-voice update`
-if an installed version does not recognize `--viewer-base-url`.
-
-When `delivery.browser_url` uses HTTPS, or generation runs on another machine,
-return the HTTPS player URL as `[Listen](URL)`. This takes precedence over the
-local delivery examples. Local file paths and desktop controls refer to the generating
-machine; omit them from remote delivery. Do not use `-p` to play on that machine
-unless the user asks. A localhost URL needs a configured private proxy and
-`agent-voice config --viewer-base-url HTTPS_ORIGIN` before remote delivery works.
+When `AGENT_VOICE_REMOTE_URL` is configured, use asynchronous `speak`
+without `--wait`, local output options or speaker playback. Never print the
+token. A receipt with state `accepted` is enough to deliver the link.
+For an HTTPS `delivery.browser_url`, put [Listen](URL) above the response.
+Omit machine paths, loopback links and desktop controls for remote listeners.
+If there is no usable HTTPS link for a remote listener, mention that audio is
+unavailable and proceed with the text. Do not poll, retry or start another
+generation on failure.
 
 ## Setup
 

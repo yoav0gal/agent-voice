@@ -4,12 +4,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .media import CONTENT_TYPES
+from .t3 import prepare_t3_embed as prepare_t3_embed
 from .viewer import (
     ensure_viewer,
     publish_control,
     publish_language,
-    publish_recording,
     publish_player,
+    publish_recording,
     publish_source,
     recording_control_urls,
     recording_stream_url,

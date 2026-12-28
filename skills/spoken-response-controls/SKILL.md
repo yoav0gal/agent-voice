@@ -31,41 +31,36 @@ Choose the mode from the user's request:
    - **Non-prose:** translate formatting and read tables naturally. Explain code
      or visuals when useful; otherwise briefly introduce them ("Here is the
      code" or "See the diagram below") and continue.
-3. Set `LABEL` to `SR`. When a thread title is already available, use
-   `<title> - SR`.
-4. Create the recording with the configured voice, speed, and format:
+3. Record first. Submit the text once using stdin, with a short label
+   such as `SR` or `<thread title> - SR`. A quoted here-document works for
+   long replies too.
 
    ```sh
-   agent-voice speak "$RESPONSE_AS_TEXT" --label "$LABEL" --controls
+   agent-voice speak --label "SR" --controls <<'SPEECH'
+   Replace this line with the read-aloud text.
+   SPEECH
    ```
 
-   For long responses, create a unique file in the system temporary directory.
-   The operating system handles cleanup.
+4. Put the recording first and retain the **complete written answer**
+   underneath, including code, tables and links. In Previous mode a brief
+   confirmation is enough. Send the text immediately if audio fails and
+   mention the failure briefly.
 
-   ```sh
-   agent-voice speak --label "$LABEL" --controls < "$RESPONSE_AS_TEXT_FILE"
-   ```
+Use [default delivery](references/delivery/default.md) for local playback.
 
-5. Place the controls above the written response or `Previous` confirmation using
-   [default.md](references/delivery/default.md) immediately after `speak`
-returns a receipt with generation.state: "started"
-
-For speaker playback, add `-p` and continue after the result reports
-`playback.state: "started"`. Add `--play-after SECONDS` to schedule it without
-blocking. On synthesis failure, send the written response with a brief
-failure note.
+For requested local speaker playback, add `-p` or `--play-after SECONDS`
+and continue when playback starts or is scheduled.
 
 ## Remote delivery
 
-Remote delivery requires Agent Voice 0.10.0 or newer. Run `agent-voice update`
-if an installed version does not recognize `--viewer-base-url`.
-
-When `delivery.browser_url` uses HTTPS, or generation runs on another machine,
-return the HTTPS player URL as `[Listen](URL)`. This takes precedence over the
-local delivery examples. Local file paths and desktop controls refer to the generating
-machine; omit them from remote delivery. Do not use `-p` to play on that machine
-unless the user asks. A localhost URL needs a configured private proxy and
-`agent-voice config --viewer-base-url HTTPS_ORIGIN` before remote delivery works.
+When `AGENT_VOICE_REMOTE_URL` is configured, use asynchronous `speak`
+without `--wait`, local output options or speaker playback. Never print the
+token. A receipt with state `accepted` is enough to deliver the link.
+For an HTTPS `delivery.browser_url`, put [Listen](URL) above the response.
+Omit machine paths, loopback links and desktop controls for remote listeners.
+If there is no usable HTTPS link for a remote listener, mention that audio is
+unavailable and proceed with the text. Do not poll, retry or start another
+generation on failure.
 
 ## Setup
 

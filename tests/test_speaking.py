@@ -9,6 +9,7 @@ from agent_voice.client import ServiceUnavailable
 from agent_voice.config import SpeechDefaults, update_defaults
 from agent_voice.delivery import Delivery
 from agent_voice.model import ModelSelection, Recording
+from agent_voice.viewer import language_path, publish_language
 from agent_voice.speaking import SpeakReceipt, SpeakRequest, Speaker
 
 
@@ -719,3 +720,21 @@ def test_managed_label_rejects_values_without_ascii_letters_or_numbers(tmp_path)
         make_speaker(tmp_path).speak(
             SpeakRequest("Visible text.", SELECTION, label="🎙️ ---", no_service=True)
         )
+
+
+def test_cancellation_during_delivery_leaves_nothing_to_regenerate(tmp_path):
+    deliver = delivery_success()
+    recordings = []
+
+    def cancelled_during_delivery(recording, text, **options):
+        recordings.append(recording)
+        recording.unlink()
+        publish_language(recording, options["language"])
+        return deliver(recording, text, **options)
+
+    with pytest.raises(RuntimeError, match="cancelled or failed"):
+        make_speaker(tmp_path, delivery=cancelled_during_delivery).speak(
+            SpeakRequest("Visible text.", SELECTION)
+        )
+
+    assert not language_path(recordings[0]).exists()

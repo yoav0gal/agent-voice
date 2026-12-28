@@ -1,4 +1,5 @@
 import json
+import socket
 import subprocess
 import threading
 import time
@@ -32,6 +33,7 @@ from agent_voice.model import (
     Speech,
     VoiceCatalog,
 )
+from agent_voice.viewer import language_path, publish_language, publish_source
 from agent_voice.service import create_server, serve, validate_payload
 
 
@@ -220,9 +222,9 @@ def test_health_and_speech_contract(tmp_path, monkeypatch):
                 accepts_reference_audio=False,
             )
 
-        def synthesize(self, request):
+        def synthesize_stream(self, request):
             assert request.text == "hello from the client"
-            return Speech(np.zeros(2_400, dtype=np.float32), 24_000, 0.01)
+            yield Speech(np.zeros(2_400, dtype=np.float32), 24_000, 0.01)
 
     with _running_server(FakeModel()) as (server, url):
         health = health_check(url)
@@ -289,9 +291,9 @@ def test_service_accepts_50_000_unicode_characters(tmp_path):
     text = "א" * 50_000
 
     class FakeModel:
-        def synthesize(self, request):
+        def synthesize_stream(self, request):
             assert request.text == text
-            return Speech(np.zeros(240, dtype=np.float32), 24_000, 0.01)
+            yield Speech(np.zeros(240, dtype=np.float32), 24_000, 0.01)
 
     with _running_server(FakeModel()) as (_, url):
         result = request_speech(
@@ -491,10 +493,10 @@ def test_health_remains_available_while_speech_is_running(tmp_path):
             capabilities=frozenset(),
         )
 
-        def synthesize(self, request):
+        def synthesize_stream(self, request):
             synthesis_started.set()
             assert finish_synthesis.wait(timeout=2)
-            return Speech(np.zeros(2_400, dtype=np.float32), 24_000, 0.01)
+            yield Speech(np.zeros(2_400, dtype=np.float32), 24_000, 0.01)
 
     with _running_server(BlockingModel()) as (_, url):
 
@@ -820,3 +822,379 @@ def test_speech_request_rejects_a_mismatched_running_model(tmp_path, monkeypatch
             "en-us",
             selection=ModelSelection("kokoro", "fp16"),
         )
+
+
+SELECTION = ModelSelection("test-model", "test-variant")
+DESCRIPTOR = ModelDescriptor(
+    selection=SELECTION,
+    display_name="Test Model",
+    runtime="test-runtime",
+    capabilities=frozenset(),
+)
+
+
+def _speech(seconds=0.01):
+    return Speech(np.ones(int(24_000 * seconds), dtype=np.float32) / 4, 24_000, 0.01)
+
+
+def _reservation(tmp_path, monkeypatch, name="live.wav"):
+    monkeypatch.setenv("AGENT_VOICE_HOME", str(tmp_path))
+    destination = tmp_path / "recordings" / name
+    destination.parent.mkdir(exist_ok=True)
+    destination.touch()
+    return destination
+
+
+def _start(url, destination, text="text", **options):
+    return request_speech_background(
+        url,
+        text,
+        destination,
+        "wav",
+        "af_heart",
+        1.0,
+        "en-us",
+        selection=SELECTION,
+        **options,
+    )
+
+
+def _wait_until(condition, timeout=3):
+    deadline = time.monotonic() + timeout
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert condition()
+
+
+def test_short_request_gets_audio_while_a_long_recording_generates(
+    tmp_path, monkeypatch
+):
+    long = _reservation(tmp_path, monkeypatch, "long.wav")
+    short = _reservation(tmp_path, monkeypatch, "short.wav")
+    finish_long = threading.Event()
+    active = []
+    overlaps = []
+
+    class Model:
+        descriptor = DESCRIPTOR
+
+        def synthesize_stream(self, request):
+            count = 1 if request.text == "short" else 500
+            for _ in range(count):
+                if finish_long.is_set():
+                    return
+                active.append(request.text)
+                overlaps.append(len(active))
+                time.sleep(0.01)
+                active.pop()
+                yield _speech(1)
+
+    with _running_server(Model()) as (_, url):
+        _start(url, long, "long")
+        _start(url, short, "short", timeout=2)
+        _wait_until(lambda: not pending_generation_path(short).exists())
+        assert pending_generation_path(long).is_file()
+        finish_long.set()
+        _wait_until(lambda: not pending_generation_path(long).exists())
+
+    assert max(overlaps) == 1
+    assert audio_module._decode_for_playback(short)
+
+
+def test_queue_runs_the_recording_that_is_due_first():
+    queue = service.InferenceQueue()
+    release = threading.Event()
+    running = threading.Event()
+    order = []
+
+    def block():
+        running.set()
+        assert release.wait(timeout=2)
+
+    def never():
+        return False
+
+    threads = [threading.Thread(target=queue.run, args=(0, block, never))]
+    threads[0].start()
+    assert running.wait(timeout=1)
+    for due in (30, 10, 20):
+        thread = threading.Thread(
+            target=queue.run, args=(due, lambda due=due: order.append(due), never)
+        )
+        thread.start()
+        threads.append(thread)
+    _wait_until(lambda: len(queue._waiting) == 3)
+    release.set()
+    for thread in threads:
+        thread.join(timeout=2)
+
+    assert order == [10, 20, 30]
+
+
+def test_queue_continues_after_failure_and_cancellation():
+    queue = service.InferenceQueue()
+
+    with pytest.raises(RuntimeError, match="broken"):
+        queue.run(
+            0, lambda: (_ for _ in ()).throw(RuntimeError("broken")), lambda: False
+        )
+    with pytest.raises(service.GenerationCancelled):
+        queue.run(0, lambda: None, lambda: True)
+
+    assert queue.run(0, lambda: "next", lambda: False) == "next"
+
+
+def test_busy_service_accepts_background_speech_before_audio_exists(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(service, "BACKGROUND_ACCEPT_SECONDS", 0.05)
+    destination = _reservation(tmp_path, monkeypatch)
+    release = threading.Event()
+
+    class Model:
+        descriptor = DESCRIPTOR
+
+        def synthesize_stream(self, _request):
+            assert release.wait(timeout=3)
+            yield _speech()
+
+    with _running_server(Model()) as (_, url):
+        recording = _start(url, destination, timeout=2)
+        assert recording.path == destination.resolve()
+        assert pending_generation_path(destination).is_file()
+        assert streaming_pcm_path(destination).stat().st_size == 0
+        release.set()
+        _wait_until(lambda: not pending_generation_path(destination).exists())
+
+    assert audio_module._decode_for_playback(destination)
+
+
+def test_client_timeout_keeps_the_generation_the_service_owns(tmp_path, monkeypatch):
+    destination = _reservation(tmp_path, monkeypatch)
+    release = threading.Event()
+    generations = []
+
+    class Model:
+        descriptor = DESCRIPTOR
+
+        def synthesize_stream(self, request):
+            generations.append(request.text)
+            assert release.wait(timeout=3)
+            yield _speech()
+
+    with _running_server(Model()) as (_, url):
+        recording = _start(url, destination, timeout=0.2)
+        assert recording.backend == "service"
+        release.set()
+        _wait_until(lambda: not pending_generation_path(destination).exists())
+
+    assert generations == ["text"]
+    assert audio_module._decode_for_playback(destination)
+
+
+def test_dead_service_releases_its_files_for_the_fallback(tmp_path, monkeypatch):
+    destination = _reservation(tmp_path, monkeypatch)
+    pending_generation_path(destination).touch()
+    streaming_pcm_path(destination).touch()
+    with socket.socket() as unused:
+        unused.bind(("127.0.0.1", 0))
+        url = f"http://127.0.0.1:{unused.getsockname()[1]}"
+
+    assert client._service_owns_generation(url, destination) is False
+    assert not pending_generation_path(destination).exists()
+    assert not streaming_pcm_path(destination).exists()
+
+
+def test_slow_health_check_does_not_release_a_running_generation(tmp_path, monkeypatch):
+    destination = _reservation(tmp_path, monkeypatch)
+    pending_generation_path(destination).touch()
+
+    def slow(*_args, **_kwargs):
+        raise ServiceUnavailable("slow") from TimeoutError("timed out")
+
+    monkeypatch.setattr(client, "health_check", slow)
+
+    assert client._service_owns_generation("http://127.0.0.1:1", destination) is True
+    assert pending_generation_path(destination).is_file()
+
+
+def test_deleting_the_recording_cancels_its_generation(tmp_path, monkeypatch):
+    destination = _reservation(tmp_path, monkeypatch)
+    generated = []
+
+    class Model:
+        descriptor = DESCRIPTOR
+
+        def synthesize_stream(self, _request):
+            for index in range(500):
+                generated.append(index)
+                time.sleep(0.01)
+                yield _speech()
+
+    with _running_server(Model()) as (_, url):
+        _start(url, destination)
+        publish_source(destination, "text")
+        publish_language(destination, "en-us")
+        destination.unlink()
+        _wait_until(lambda: not pending_generation_path(destination).exists())
+
+    assert len(generated) < 500
+    # Without a language the viewer does not generate the recording again.
+    assert not language_path(destination).exists()
+    assert not destination.exists()
+    assert not streaming_pcm_path(destination).exists()
+
+
+def test_disconnected_client_cancels_waiting_speech():
+    generated = []
+    closed = threading.Event()
+
+    class Model:
+        descriptor = DESCRIPTOR
+
+        def synthesize_stream(self, _request):
+            try:
+                for index in range(500):
+                    generated.append(index)
+                    time.sleep(0.01)
+                    yield _speech()
+            finally:
+                closed.set()
+
+    body = b'{"input":"text","response_format":"wav"}'
+    with _running_server(Model()) as (server, _):
+        with socket.create_connection(("127.0.0.1", server.server_port)) as connection:
+            connection.sendall(
+                b"POST /v1/audio/speech HTTP/1.1\r\n"
+                + f"Host: 127.0.0.1:{server.server_port}\r\n".encode()
+                + b"Content-Type: application/json\r\n"
+                + f"Content-Length: {len(body)}\r\n\r\n".encode()
+                + body
+            )
+            _wait_until(lambda: generated)
+        assert closed.wait(timeout=2)
+
+    assert len(generated) < 500
+
+
+def test_stopping_the_service_cleans_up_running_generations(tmp_path, monkeypatch):
+    destination = _reservation(tmp_path, monkeypatch)
+
+    class Model:
+        descriptor = DESCRIPTOR
+
+        def synthesize_stream(self, _request):
+            while True:
+                time.sleep(0.01)
+                yield _speech()
+
+    with _running_server(Model()) as (_, url):
+        _start(url, destination)
+
+    assert not destination.exists()
+    assert not pending_generation_path(destination).exists()
+    assert not streaming_pcm_path(destination).exists()
+
+
+def test_validated_background_speech_gets_its_receipt_before_audio(
+    tmp_path, monkeypatch
+):
+    destination = _reservation(tmp_path, monkeypatch)
+    release = threading.Event()
+
+    class Model:
+        descriptor = DESCRIPTOR
+
+        def validate(self, request):
+            assert request.voice == NamedVoice("af_heart")
+
+        def synthesize_stream(self, _request):
+            assert release.wait(timeout=5)
+            yield _speech()
+
+    with _running_server(Model()) as (_, url):
+        started = time.monotonic()
+        _start(url, destination)
+        # Generous for busy CI machines; far below any wait for audio.
+        assert time.monotonic() - started < 1
+        # A player that opens the recording now must wait for the live stream.
+        assert pending_generation_path(destination).is_file()
+        assert streaming_pcm_path(destination).stat().st_size == 0
+        release.set()
+        _wait_until(lambda: not pending_generation_path(destination).exists())
+
+    assert destination.read_bytes() != generating_audio("wav")
+    assert audio_module._decode_for_playback(destination)
+
+
+def test_validation_failure_is_reported_instead_of_a_receipt(tmp_path, monkeypatch):
+    destination = _reservation(tmp_path, monkeypatch)
+
+    class Model:
+        descriptor = DESCRIPTOR
+
+        def validate(self, _request):
+            raise ValueError("Unknown voice 'missing'")
+
+        def synthesize_stream(self, _request):
+            pytest.fail("an invalid request must not be generated")
+
+    with _running_server(Model()) as (_, url):
+        with pytest.raises(ValueError, match="Unknown voice"):
+            _start(url, destination)
+
+    assert not destination.exists()
+    assert not pending_generation_path(destination).exists()
+    assert not streaming_pcm_path(destination).exists()
+
+
+def test_recording_deleted_during_encoding_is_not_recreated(tmp_path, monkeypatch):
+    destination = _reservation(tmp_path, monkeypatch)
+    write_audio = service.write_audio
+
+    def delete_while_encoding(*args):
+        destination.unlink()
+        return write_audio(*args)
+
+    monkeypatch.setattr(service, "write_audio", delete_while_encoding)
+
+    class Model:
+        descriptor = DESCRIPTOR
+
+        def synthesize_stream(self, _request):
+            yield _speech()
+
+    with _running_server(Model()) as (_, url):
+        try:
+            _start(url, destination)
+        except ServiceUnavailable:
+            pass  # Deleted before the client checked its receipt.
+        _wait_until(lambda: not pending_generation_path(destination).exists())
+
+    assert [path.name for path in destination.parent.glob("*live*")] == []
+    assert [path.name for path in destination.parent.glob(".*live*")] == []
+
+
+def test_duplicate_background_claim_preserves_the_owner(tmp_path, monkeypatch):
+    destination = _reservation(tmp_path, monkeypatch)
+    pending = pending_generation_path(destination)
+    pending.touch()
+    pcm = streaming_pcm_path(destination)
+    pcm.write_bytes(b"owned")
+    with _running_server(SimpleNamespace(descriptor=DESCRIPTOR)) as (_, url):
+        with pytest.raises(ValueError, match="already in progress"):
+            _start(url, destination)
+    assert pending.is_file() and destination.is_file()
+    assert pcm.read_bytes() == b"owned"
+
+
+def test_reset_health_check_does_not_start_a_duplicate(tmp_path, monkeypatch):
+    destination = _reservation(tmp_path, monkeypatch)
+    pending_generation_path(destination).touch()
+
+    def reset(*args, **kwargs):
+        raise ServiceUnavailable("reset") from ConnectionResetError()
+
+    monkeypatch.setattr(client, "health_check", reset)
+    assert client._service_owns_generation("http://127.0.0.1:1", destination)
+    assert pending_generation_path(destination).exists()

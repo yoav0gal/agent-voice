@@ -28,16 +28,8 @@ from .model import (
 )
 from .paths import resolved_recording_dir
 from .registry import MODEL_REGISTRY
-from .viewer import start_playback
-
-
-_SPEECH_WHITESPACE = re.compile(
-    r"(?:\s|\\[nrt]|&(?i:nbsp|#0*32|#x0*20);)+",
-)
-
-
-def _speech_ready_text(text: str) -> str:
-    return _SPEECH_WHITESPACE.sub(" ", text).strip()
+from .remote import _speech_ready_text as _speech_ready_text
+from .viewer import language_path, start_playback
 
 
 @dataclass(frozen=True)
@@ -284,6 +276,13 @@ class Speaker:
             recordings_dir=resolved.output.recording_root,
             controls=resolved.controls,
         )
+        if background and not recording.path.is_file():
+            # It was cancelled or failed while delivery wrote its files. Without a
+            # language the viewer will not generate the recording again.
+            language_path(recording.path).unlink(missing_ok=True)
+            raise RuntimeError(
+                "Speech generation was cancelled or failed before delivery finished"
+            )
         if delivery.warning is not None:
             self._notice(f"Warning: {delivery.warning}")
         playback = None

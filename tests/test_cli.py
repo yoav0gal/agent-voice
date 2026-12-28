@@ -131,8 +131,8 @@ def test_viewer_commands_report_start_and_stop(tmp_path, monkeypatch, capsys):
     running = Viewer(root, 49123, 123)
     stopped = Viewer(root)
     monkeypatch.setattr(cli, "resolved_recording_dir", lambda _configured: root)
-    monkeypatch.setattr(cli, "ensure_viewer", lambda selected: running)
-    monkeypatch.setattr(cli, "stop_viewer", lambda: stopped)
+    monkeypatch.setattr("agent_voice.viewer.ensure_viewer", lambda selected: running)
+    monkeypatch.setattr("agent_voice.viewer.stop_viewer", lambda: stopped)
 
     cli.main(["viewer", "start", "--json"])
     assert json.loads(capsys.readouterr().out) == running.to_dict()
@@ -154,13 +154,12 @@ def test_service_commands_report_start_and_stop(monkeypatch, capsys):
         calls.append((url, selection, timeout))
         return started
 
-    monkeypatch.setattr(cli, "ensure_service", start)
+    monkeypatch.setattr("agent_voice.client.ensure_service", start)
     monkeypatch.setattr(
-        cli,
-        "set_service_timeout",
+        "agent_voice.client.set_service_timeout",
         lambda url, timeout: configured.append((url, timeout)),
     )
-    monkeypatch.setattr(cli, "stop_service", lambda _url: True)
+    monkeypatch.setattr("agent_voice.client.stop_service", lambda _url: True)
 
     cli.main(["config", "--service-timeout", "3.5", "--json"])
     capsys.readouterr()
@@ -296,7 +295,7 @@ def test_speak_dispatches_request_and_serializes_receipt(tmp_path, monkeypatch, 
             captured.append(request)
             return Receipt()
 
-    monkeypatch.setattr(cli, "Speaker", FakeSpeaker)
+    monkeypatch.setattr("agent_voice.speaking.Speaker", FakeSpeaker)
     output = tmp_path / "recording.wav"
     cli.main(
         [
@@ -364,7 +363,7 @@ def test_speak_reads_stdin_and_always_serializes_json(monkeypatch, capsys):
             captured.append(request)
             return Receipt()
 
-    monkeypatch.setattr(cli, "Speaker", FakeSpeaker)
+    monkeypatch.setattr("agent_voice.speaking.Speaker", FakeSpeaker)
     monkeypatch.setattr(cli.sys, "stdin", io.StringIO("Text from stdin."))
 
     cli.main(["speak", "--no-service"])
@@ -394,7 +393,7 @@ def test_speaker_errors_use_cli_error_contract(monkeypatch, capsys):
         def speak(self, request):
             raise ValueError("invalid request")
 
-    monkeypatch.setattr(cli, "Speaker", FakeSpeaker)
+    monkeypatch.setattr("agent_voice.speaking.Speaker", FakeSpeaker)
 
     with pytest.raises(SystemExit) as exit_info:
         cli.main(["speak", "Visible text."])
@@ -408,7 +407,7 @@ def test_cli_error_without_console_exits_cleanly(monkeypatch):
         def speak(self, request):
             raise ValueError("invalid request")
 
-    monkeypatch.setattr(cli, "Speaker", FakeSpeaker)
+    monkeypatch.setattr("agent_voice.speaking.Speaker", FakeSpeaker)
     monkeypatch.setattr(cli, "sys", SimpleNamespace(stderr=None))
 
     with pytest.raises(SystemExit) as exit_info:
@@ -439,8 +438,7 @@ def test_play_command_starts_existing_recording(tmp_path, monkeypatch, capsys):
     recording.write_bytes(b"audio")
     calls = []
     monkeypatch.setattr(
-        cli,
-        "start_playback",
+        "agent_voice.viewer.start_playback",
         lambda path, *, after: calls.append((path, after)) or {"state": "started"},
     )
 
@@ -457,8 +455,7 @@ def test_play_command_schedules_existing_recording(tmp_path, monkeypatch, capsys
     recording = tmp_path / "recording.mp3"
     recording.write_bytes(b"audio")
     monkeypatch.setattr(
-        cli,
-        "start_playback",
+        "agent_voice.viewer.start_playback",
         lambda _path, *, after: {"state": "scheduled", "starts_in_seconds": after},
     )
 

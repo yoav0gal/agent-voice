@@ -428,10 +428,14 @@ def inspect_audio_runtime() -> AudioRuntime:
 
 
 def change_tempo(
-    samples: NDArray[np.floating], sample_rate: int, factor: float
+    samples: NDArray[np.floating],
+    sample_rate: int,
+    factor: float,
+    *,
+    output_rate: int | None = None,
 ) -> NDArray[np.float32]:
     """Change speech tempo with bundled FFmpeg while preserving pitch."""
-    if factor == 1.0:
+    if factor == 1.0 and output_rate in (None, sample_rate):
         return np.asarray(samples, dtype=np.float32).reshape(-1)
     if not MIN_SPEED <= factor <= MAX_SPEED:
         raise ValueError(f"Tempo factor must be between {MIN_SPEED} and {MAX_SPEED}")
@@ -453,8 +457,8 @@ def change_tempo(
         "1",
         "-i",
         "pipe:0",
-        "-filter:a",
-        tempo_filter,
+        *(["-filter:a", tempo_filter] if factor != 1.0 else []),
+        *(["-ar", str(output_rate)] if output_rate else []),
         "-f",
         "f32le",
         "pipe:1",
@@ -497,8 +501,23 @@ def _tempo_factors(factor: float) -> list[float]:
     return factors
 
 
+@dataclass(frozen=True)
+class PCM16Blocks:
+    """Already streamed mono PCM, retained for readers until encoding finishes."""
+
+    source: list[bytes] | Path
+
+    def __iter__(self):
+        if isinstance(self.source, Path):
+            with self.source.open("rb") as stream:
+                while chunk := stream.read(128 * 1024):
+                    yield chunk
+        else:
+            yield from self.source
+
+
 def write_audio(
-    samples: NDArray[np.floating],
+    samples: NDArray[np.floating] | PCM16Blocks,
     sample_rate: int,
     destination: Path,
     audio_format: str,
@@ -555,7 +574,7 @@ def play_audio(path: Path) -> None:
 
 
 def _encode_audio(
-    samples: NDArray[np.floating],
+    samples: NDArray[np.floating] | PCM16Blocks,
     sample_rate: int,
     destination: Path,
     audio_format: str,
@@ -676,11 +695,23 @@ def _pcm_stream(
         finished.set()
 
 
-def _write_wav(samples: NDArray[np.floating], sample_rate: int, path: Path) -> None:
-    normalized = np.asarray(samples, dtype=np.float32).reshape(-1)
-    pcm = (np.clip(normalized, -1.0, 1.0) * 32767).astype("<i2")
+def _write_wav(
+    samples: NDArray[np.floating] | PCM16Blocks, sample_rate: int, path: Path
+) -> None:
     with wave.open(str(path), "wb") as output:
         output.setnchannels(1)
         output.setsampwidth(2)
         output.setframerate(sample_rate)
-        output.writeframes(pcm.tobytes())
+        if isinstance(samples, PCM16Blocks):
+            # Reproduce the original int16 -> float32 -> WAV scaling exactly.
+            # Bound scratch memory even if one block contains the whole reply.
+            for block in samples:
+                source = np.frombuffer(block, dtype="<i2")
+                for start in range(0, source.size, 65536):
+                    chunk = source[start : start + 65536].astype(np.float32)
+                    chunk *= 32767 / 32768
+                    output.writeframesraw(chunk.astype("<i2").tobytes())
+        else:
+            normalized = np.asarray(samples, dtype=np.float32).reshape(-1)
+            pcm = (np.clip(normalized, -1.0, 1.0) * 32767).astype("<i2")
+            output.writeframes(pcm.tobytes())

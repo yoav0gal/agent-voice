@@ -126,6 +126,8 @@ def verify_controls(cli: Path, system: str, output_dir: Path) -> None:
 
 def main() -> None:
     cli = Path(sys.argv[1]).resolve()
+    os.environ.pop("AGENT_VOICE_REMOTE_URL", None)
+    os.environ.pop("AGENT_VOICE_RECORDING_DIR", None)
     system = platform.system()
     output_dir = Path(os.environ["RUNNER_TEMP"]) / "agent-voice-package-e2e"
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -212,6 +214,7 @@ def main() -> None:
                 SERVICE_URL,
                 "--label",
                 "Package Service E2E",
+                "--t3",
                 "--format",
                 "wav",
             )
@@ -219,6 +222,11 @@ def main() -> None:
             assert remote["backend"] == "service"
             assert remote["generation"] == {"state": "started"}
             assert "stream_url" in remote["delivery"]
+            embed = Path(remote["t3_html_path"]).read_text(encoding="utf-8")
+            assert embed.count("<audio controls") == 1
+            assert 'aria-label="Agent Voice"' in embed and "<svg " in embed
+            assert remote["delivery"]["stream_url"] in embed
+            assert remote["delivery"]["browser_url"] in embed
             assert "playback" not in remote
             pending = service_wav.with_name(f".{service_wav.name}.pending")
             deadline = time.monotonic() + 120

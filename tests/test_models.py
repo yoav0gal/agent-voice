@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import io
 import threading
+import zipfile
 
 import pytest
 
@@ -155,3 +156,32 @@ def test_failed_download_preserves_destination_and_removes_partial_file(
 
     assert destination.read_bytes() == b"existing model"
     assert list(tmp_path.glob("*.part")) == []
+
+
+def test_voice_catalog_reads_archive_without_loading_runtime_and_force_resets_cache(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("AGENT_VOICE_MODEL_DIR", str(tmp_path))
+    voices_path = tmp_path / "voices-v1.0.bin"
+
+    def write_voices(names):
+        with zipfile.ZipFile(voices_path, "w") as archive:
+            for name in names:
+                archive.writestr(f"{name}.npy", b"")
+
+    write_voices(["af_heart", "bf_emma"])
+    monkeypatch.setattr(kokoro_module, "_download_asset", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        kokoro_module,
+        "_load_runtime",
+        lambda *_args: (_ for _ in ()).throw(AssertionError("runtime should not load")),
+    )
+
+    model = KokoroAdapter(ModelSelection("kokoro", "int8"))
+    catalog = model.voice_catalog()
+    assert [v.name for v in catalog.named] == ["af_heart", "bf_emma"]
+
+    write_voices(["af_heart", "af_bella"])
+    model.setup(force=True)
+    refreshed = model.voice_catalog()
+    assert [v.name for v in refreshed.named] == ["af_bella", "af_heart"]

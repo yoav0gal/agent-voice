@@ -1,0 +1,82 @@
+[
+  {
+    "preload": 0.6882380000315607
+  },
+  {
+    "cold": true,
+    "words": 15,
+    "receipt": 0.27043925039470196,
+    "page": 0.37667908426374197,
+    "first_pcm": 1.4029986253008246,
+    "get_to_signal": 1.0263906251639128,
+    "complete": 1.4352478343062103,
+    "bytes": 23228,
+    "stream_deficit": 0
+  },
+  {
+    "cold": false,
+    "words": 15,
+    "receipt": 0.17728754226118326,
+    "page": 0.18019595928490162,
+    "first_pcm": 0.8656546249985695,
+    "get_to_signal": 0.6855206657201052,
+    "complete": 0.897158042062074,
+    "bytes": 23228,
+    "stream_deficit": 0
+  },
+  {
+    "cold": false,
+    "words": 9,
+    "receipt": 0.177348957862705,
+    "page": 0.18015429191291332,
+    "first_pcm": 0.6534898332320154,
+    "get_to_signal": 0.4733975832350552,
+    "complete": 0.681725500151515,
+    "bytes": 16316,
+    "stream_deficit": 0
+  },
+  {
+    "cold": false,
+    "words": 17,
+    "receipt": 0.17486129235476255,
+    "page": 0.17765141697600484,
+    "first_pcm": 0.9287514174357057,
+    "get_to_signal": 0.751163000240922,
+    "complete": 0.9611836671829224,
+    "bytes": 26084,
+    "stream_deficit": 0
+  },
+  {
+    "cold": false,
+    "words": 115,
+    "receipt": 0.17432862473651767,
+    "page": 0.17718591587617993,
+    "first_pcm": 0.9031782080419362,
+    "get_to_signal": 0.7260517091490328,
+    "complete": 5.470853250008076,
+    "bytes": 168356,
+    "stream_deficit": 0
+  },
+  {
+    "cache_audio_bytes": 257212,
+    "recipe_bytes": 1467,
+    "embed_bytes": 7855
+  },
+  {
+    "overlap_words": 115,
+    "receipt": 0.1779087078757584,
+    "first_pcm": 0.9311343329027295,
+    "stream_deficit": 0,
+    "complete": 5.939462082926184
+  },
+  {
+    "overlap_words": 9,
+    "receipt": 0.18029662454500794,
+    "first_pcm": 1.072462999727577,
+    "stream_deficit": 0,
+    "complete": 1.8304189587943256
+  },
+  {
+    "cancel_receipt": 0.17664033314213157
+  }
+]
