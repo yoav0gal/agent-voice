@@ -1,0 +1,21 @@
+{
+  "catalog/voices.jsonl": "50a7de1a03d86e95fa6c490e8dda15dd74e764d3ec3f851253fa806cf2a9c5c6",
+  "noa/he_IL-noa-medium.onnx": "83b18c0b8fad6ac00fcea5c5bdf3c1fdbec182f9eadad9f97bc423ab4e22be7d",
+  "noa/he_IL-noa-medium.onnx.json": "109a7a2a0739061510f318d987e81c27ba81ca57c9303444298f712f71b1082c",
+  "phonon/LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+  "phonon/config.json": "b5d0f88353638370d94035b7d73d7d6577c0554d78f8d7ecfd40490aae39ae85",
+  "phonon/default-voice.safetensors": "dc537478eaadc1a5257fcda2e3501ab81e14c111a5d95a5838f350db2afd0f1a",
+  "phonon/model.q8.gguf": "a7d9aad2cd6dc66473f24a08bc6d2939030ef4d751ef82349361fbef3272dbae",
+  "phonon/tokenizer.json": "691a00068fa7b989f2f3e5ae5daa2d1a5bb319f2d5360deafcfb19a8bb6e7936",
+  "phonon/tokenizer.model": "82e4572006d64d483317074c22c368e87779640b6f3a9dcd07b7caae32b030ce",
+  "phonon/tokenizer_config.json": "17d12cf8dee2891506648bb1d5657e26fb165263686d0e2ef311513488d6446f",
+  "renikud/model.onnx": "8b881a3a8f00283d86c6d1feea44d37e09c1ea6609a4de7d820d937e7f3dbbca",
+  "super/LICENSE": "0d944a9110fed9a9602d60e0423a272903e7bd21ab060490774efc77c2275e9f",
+  "super/onnx/duration_predictor.onnx": "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db",
+  "super/onnx/text_encoder.onnx": "67b0975e50689f599a7834255d53a7cfd72a9f028b0f56e0040ba7dc5007d9cf",
+  "super/onnx/tts.json": "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09",
+  "super/onnx/unicode_indexer.json": "9bf7346e43883a81f8645c81224f786d43c5b57f3641f6e7671a7d6c493cb24f",
+  "super/onnx/vector_estimator.onnx": "f903a5ed046bb92cf1e557393623d7e709b527d338b042cc0bf9bce417185e5a",
+  "super/onnx/vocoder.onnx": "ab337d1a10ed54c24cb42e0ea9be3733603149517fa0a8f54d07ef816cb766df",
+  "super/voice_styles/F1.json": "bbdec6ee00231c2c742ad05483df5334cab3b52fda3ba38e6a07059c4563dbc2"
+}

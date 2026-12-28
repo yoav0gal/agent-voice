@@ -3,12 +3,11 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from .kokoro import (
+from .kokoro_catalog import (
     DEFAULT_KOKORO_VARIANT,
     KOKORO_DISPLAY_NAME,
     KOKORO_MODEL_ID,
     KOKORO_VARIANTS,
-    KokoroAdapter,
 )
 from .model import ModelSelection, SpeechModel
 
@@ -88,6 +87,13 @@ class ModelRegistry:
         return self._models[validated.model_id].factory(validated)
 
 
+def _kokoro(selection: ModelSelection) -> SpeechModel:
+    # Remote clients need the model names for argparse, never the audio runtime.
+    from .kokoro import KokoroAdapter
+
+    return KokoroAdapter(selection)
+
+
 MODEL_REGISTRY = ModelRegistry(
     (
         RegisteredModel(
@@ -95,7 +101,7 @@ MODEL_REGISTRY = ModelRegistry(
             display_name=KOKORO_DISPLAY_NAME,
             variants=KOKORO_VARIANTS,
             default_variant=DEFAULT_KOKORO_VARIANT,
-            factory=KokoroAdapter,
+            factory=_kokoro,
         ),
     ),
     default_model_id=KOKORO_MODEL_ID,

@@ -1,6 +1,6 @@
 [project]
 name = "agent-voice"
-version = "0.10.0"
+version = "0.11.0"
 description = "Local, free voice artifacts for AI agents"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
@@ -26,6 +26,7 @@ dependencies = [
   "kokoro-onnx==0.5.0",
   "miniaudio==1.71",
   "numpy>=2,<3",
+  "onnxruntime>=1.32,<2; sys_platform == 'darwin' and platform_machine == 'arm64'",
 ]
 
 [project.urls]

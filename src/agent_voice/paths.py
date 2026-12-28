@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -74,3 +75,22 @@ def streaming_pcm_path(recording: Path) -> Path:
 def _generation_path(recording: Path, suffix: str) -> Path:
     path = recording.expanduser().resolve()
     return path.with_name(f".{path.name}.{suffix}")
+
+
+def _write_text(destination: Path, text: str) -> Path:
+    if not isinstance(text, str):
+        raise ValueError("Recording text must be a string")
+
+    destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    handle, temporary_name = tempfile.mkstemp(dir=destination.parent)
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temporary, 0o600)
+        temporary.replace(destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return destination

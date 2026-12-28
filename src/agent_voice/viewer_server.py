@@ -89,17 +89,88 @@ class Server(ThreadingHTTPServer):
         self.server_name, self.server_port = self.server_address[:2]
 
 
-class Handler(BaseHTTPRequestHandler):
+class MediaHandler(BaseHTTPRequestHandler):
     server_version = f"AgentVoiceViewer/{__version__}"
 
-    # ponytail: GET/HEAD are enough for the browser player; add byte ranges only
-    # if real recordings prove seeking needs them.
     def do_GET(self) -> None:
         self._get(head=False)
 
     def do_HEAD(self) -> None:
         self._get(head=True)
 
+    def _send_file(self, path: Path, content_type: str, head: bool) -> bool:
+        try:
+            source = path.open("rb")
+        except FileNotFoundError:
+            return False
+        with source:
+            size = os.fstat(source.fileno()).st_size
+            requested_range = self.headers.get("Range")
+            if requested_range is None:
+                self.send_response(200)
+                self._headers(size, content_type, accept_ranges=True)
+                start = 0
+                length = size
+            else:
+                try:
+                    start, end = _byte_range(requested_range, size)
+                except ValueError:
+                    self.send_response(416)
+                    self._headers(
+                        0,
+                        content_type,
+                        accept_ranges=True,
+                        content_range=f"bytes */{size}",
+                    )
+                    return True
+                length = end - start + 1
+                self.send_response(206)
+                self._headers(
+                    length,
+                    content_type,
+                    accept_ranges=True,
+                    content_range=f"bytes {start}-{end}/{size}",
+                )
+            if not head:
+                source.seek(start)
+                remaining = length
+                while remaining:
+                    chunk = source.read(min(64 * 1024, remaining))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
+        return True
+
+    def _send(self, body: bytes, content_type: str, head: bool) -> None:
+        self.send_response(200)
+        self._headers(len(body), content_type)
+        if not head:
+            self.wfile.write(body)
+
+    def _headers(
+        self,
+        length: int,
+        content_type: str,
+        *,
+        accept_ranges: bool = False,
+        content_range: str | None = None,
+    ) -> None:
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(length))
+        if accept_ranges:
+            self.send_header("Accept-Ranges", "bytes")
+        if content_range is not None:
+            self.send_header("Content-Range", content_range)
+        self.send_header("Cache-Control", "private, no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+
+    def log_message(self, message: str, *args: object) -> None:
+        return
+
+
+class Handler(MediaHandler):
     def do_POST(self) -> None:
         server = self.server
         if not isinstance(server, Server) or not self._valid_host(server):
@@ -398,77 +469,6 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return path if path.parent == server.recordings else None
 
-    def _send_file(self, path: Path, content_type: str, head: bool) -> bool:
-        try:
-            source = path.open("rb")
-        except FileNotFoundError:
-            return False
-        with source:
-            size = os.fstat(source.fileno()).st_size
-            requested_range = self.headers.get("Range")
-            if requested_range is None:
-                self.send_response(200)
-                self._headers(size, content_type, accept_ranges=True)
-                start = 0
-                length = size
-            else:
-                try:
-                    start, end = _byte_range(requested_range, size)
-                except ValueError:
-                    self.send_response(416)
-                    self._headers(
-                        0,
-                        content_type,
-                        accept_ranges=True,
-                        content_range=f"bytes */{size}",
-                    )
-                    return True
-                length = end - start + 1
-                self.send_response(206)
-                self._headers(
-                    length,
-                    content_type,
-                    accept_ranges=True,
-                    content_range=f"bytes {start}-{end}/{size}",
-                )
-            if not head:
-                source.seek(start)
-                remaining = length
-                while remaining:
-                    chunk = source.read(min(64 * 1024, remaining))
-                    if not chunk:
-                        break
-                    self.wfile.write(chunk)
-                    remaining -= len(chunk)
-        return True
-
-    def _send(self, body: bytes, content_type: str, head: bool) -> None:
-        self.send_response(200)
-        self._headers(len(body), content_type)
-        if not head:
-            self.wfile.write(body)
-
-    def _headers(
-        self,
-        length: int,
-        content_type: str,
-        *,
-        accept_ranges: bool = False,
-        content_range: str | None = None,
-    ) -> None:
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(length))
-        if accept_ranges:
-            self.send_header("Accept-Ranges", "bytes")
-        if content_range is not None:
-            self.send_header("Content-Range", content_range)
-        self.send_header("Cache-Control", "private, no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.end_headers()
-
-    def log_message(self, message: str, *args: object) -> None:
-        return
-
 
 def serve(recordings: Path, state_file: Path) -> None:
     recordings.mkdir(parents=True, exist_ok=True)
@@ -552,26 +552,31 @@ def _player(recording: Path) -> bytes:
         response_text = source_path(recording).read_text(encoding="utf-8")
     except (OSError, UnicodeError):
         response_text = ""
+    streaming = pending_generation_path(recording).is_file()
+    return render_player(
+        name,
+        response_text,
+        ("/stream/" if streaming else "/recordings/") + quote(name, safe=""),
+        "audio/wav"
+        if streaming
+        else CONTENT_TYPES[recording.suffix.lower().lstrip(".")],
+    )
+
+
+def render_player(
+    name: str, response_text: str, media_source: str, media_type: str
+) -> bytes:
     template = Template(
         resources.files("agent_voice")
         .joinpath("templates", "recording.html")
         .read_text(encoding="utf-8")
     )
-    streaming = pending_generation_path(recording).is_file()
     return template.substitute(
         BRAND_ICON=_image_data_url("brand-icon.svg"),
         PAGE_TITLE=html.escape(f"{name} · Agent Voice", quote=True),
         RECORDING_NAME=html.escape(name, quote=True),
-        MEDIA_SOURCE=(
-            f"/stream/{quote(name, safe='')}"
-            if streaming
-            else f"/recordings/{quote(name, safe='')}"
-        ),
-        MEDIA_TYPE=(
-            "audio/wav"
-            if streaming
-            else CONTENT_TYPES[recording.suffix.lower().lstrip(".")]
-        ),
+        MEDIA_SOURCE=html.escape(media_source, quote=True),
+        MEDIA_TYPE=media_type,
         RESPONSE_TEXT=html.escape(response_text),
     ).encode()
 

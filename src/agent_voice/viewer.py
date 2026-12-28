@@ -23,6 +23,7 @@ from .audio import PLAYBACK_ACTIONS
 from .config import load_defaults
 from .media import CONTENT_TYPES, generating_audio
 from .paths import (
+    _write_text,
     pending_generation_path,
     project_root,
     recording_dir,
@@ -190,25 +191,6 @@ def publish_source(recording: Path, text: str) -> Path:
 
 def publish_language(recording: Path, language: str) -> Path:
     return _write_text(language_path(recording), language)
-
-
-def _write_text(destination: Path, text: str) -> Path:
-    if not isinstance(text, str):
-        raise ValueError("Recording text must be a string")
-
-    destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    handle, temporary_name = tempfile.mkstemp(dir=destination.parent)
-    temporary = Path(temporary_name)
-    try:
-        with os.fdopen(handle, "w", encoding="utf-8") as stream:
-            stream.write(text)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.chmod(temporary, 0o600)
-        temporary.replace(destination)
-    finally:
-        temporary.unlink(missing_ok=True)
-    return destination
 
 
 def publish_player(recording: Path) -> str:

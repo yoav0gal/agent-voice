@@ -2,19 +2,22 @@ from __future__ import annotations
 
 import json
 import math
+import select
 import socket
 import tempfile
 import threading
 import time
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 import numpy as np
 
 from . import __version__
 from .audio import (
+    PCM16Blocks,
     PLAYBACK_SAMPLE_RATE,
     pcm16_bytes,
     play_audio,
@@ -23,12 +26,124 @@ from .audio import (
 )
 from .config import FORMATS, load_defaults
 from .media import CONTENT_TYPES, generating_audio
-from .model import NamedVoice, Speech, SpeechModel, SynthesisRequest
+from .model import NamedVoice, Speech, SpeechModel, StreamingModel, SynthesisRequest
 from .paths import (
     pending_generation_path,
     resolved_recording_dir,
     streaming_pcm_path,
 )
+from .viewer import language_path
+
+# Latest answer to a background request that is still loading or cannot be
+# validated up front. It stays well inside the client's 30 second timeout.
+BACKGROUND_ACCEPT_SECONDS = 10.0
+SHUTDOWN_DRAIN_SECONDS = 5.0
+_CANCEL_POLL_SECONDS = 0.25
+
+_Result = TypeVar("_Result")
+
+
+class GenerationCancelled(RuntimeError):
+    """Raised when nobody needs the speech being generated any more."""
+
+
+class InferenceQueue:
+    """Run one inference at a time, choosing the most urgent recording first.
+
+    A recording is due when its listener would run out of audio. One that has no
+    audio yet is due from the moment it arrived, so a short new request goes ahead
+    of a long recording that is already playing from its buffer.
+    """
+
+    def __init__(self) -> None:
+        self._condition = threading.Condition()
+        self._waiting: dict[object, float] = {}
+        self._busy = False
+
+    def run(
+        self,
+        due: float,
+        inference: Callable[[], _Result],
+        cancelled: Callable[[], bool],
+    ) -> _Result:
+        ticket = object()
+        with self._condition:
+            self._waiting[ticket] = due
+            try:
+                while True:
+                    if cancelled():
+                        raise GenerationCancelled("Speech generation was cancelled")
+                    if not self._busy and ticket is min(
+                        self._waiting, key=self._waiting.__getitem__
+                    ):
+                        break
+                    self._condition.wait(_CANCEL_POLL_SECONDS)
+                self._busy = True
+            finally:
+                del self._waiting[ticket]
+                self._condition.notify_all()
+        try:
+            return inference()
+        finally:
+            with self._condition:
+                self._busy = False
+                self._condition.notify_all()
+
+    def stream(
+        self,
+        model: StreamingModel,
+        request: SynthesisRequest,
+        cancelled: Callable[[], bool],
+    ) -> Iterator[Speech]:
+        """Synthesize a request, giving other recordings a turn between chunks."""
+        due = time.monotonic()
+        started = False
+        chunks = iter(model.synthesize_stream(request))
+        try:
+            while True:
+                speech = self.run(due, lambda: next(chunks, None), cancelled)
+                if speech is None:
+                    return
+                now = time.monotonic()
+                due = (max(due, now) if started else now) + speech.duration_seconds
+                started = True
+                yield speech
+        finally:
+            close = getattr(chunks, "close", None)
+            if close is not None:
+                close()
+
+
+class _BackgroundReceipt:
+    """Send the started receipt once: when valid, or after a grace period."""
+
+    def __init__(self, send: Callable[[], None]) -> None:
+        self._send = send
+        self._lock = threading.Lock()
+        self._settled = False
+        self._timer = threading.Timer(BACKGROUND_ACCEPT_SECONDS, self.accept)
+        self._timer.daemon = True
+        self._timer.start()
+
+    def accept(self) -> None:
+        with self._lock:
+            if self._settled:
+                return
+            self._settled = True
+            self._timer.cancel()
+            try:
+                self._send()
+            except OSError:
+                # The client left. It removes the reservation to cancel.
+                pass
+
+    def reject(self) -> bool:
+        """Return whether the caller can still answer with an error."""
+        with self._lock:
+            rejected = not self._settled
+            self._settled = True
+            self._timer.cancel()
+            return rejected
 
 
 @dataclass(frozen=True)
@@ -186,11 +301,18 @@ class TTSRequestHandler(BaseHTTPRequestHandler):
                 self._generate_in_background(request)
             except ValueError as error:
                 self._json(400, {"error": str(error)})
+            except GenerationCancelled as error:
+                self._json(503, {"error": str(error)})
             except Exception as error:
                 self._json(500, {"error": str(error)})
             return
         try:
             audio = self._synthesize(request)
+        except GenerationCancelled as error:
+            self.close_connection = True
+            if not self._client_disconnected():
+                self._json(503, {"error": str(error)})
+            return
         except Exception as error:
             self._json(500, {"error": str(error)})
             return
@@ -216,10 +338,20 @@ class TTSRequestHandler(BaseHTTPRequestHandler):
         )
         pending = pending_generation_path(destination)
         stream_path = streaming_pcm_path(destination)
-        response_started = False
+        encoded = destination.with_name(f".encoding-{destination.name}")
         started = time.perf_counter()
+        # Claim the reservation before entering cleanup. A second handler that
+        # loses this race must never unlink the first generation's files.
         try:
             pending.touch(mode=0o600, exist_ok=False)
+        except FileExistsError as error:
+            raise ValueError("Recording already in progress") from error
+        receipt = None
+
+        def cancelled() -> bool:
+            return self._stopping() or not destination.is_file()
+
+        try:
             stream_path.touch(mode=0o600, exist_ok=False)
             write_audio_bytes(generating_audio(request.audio_format), destination)
             synthesis_request = SynthesisRequest(
@@ -228,41 +360,53 @@ class TTSRequestHandler(BaseHTTPRequestHandler):
                 speed=request.speed,
                 language=request.lang,
             )
+            receipt = _BackgroundReceipt(
+                lambda: self._json(
+                    202, {"state": "started", "recording": destination.name}
+                )
+            )
+            # Models that can check a request up front get their receipt before any
+            # audio exists. Others keep it until their first audio proves it valid.
+            validate = getattr(self.model, "validate", None)
+            if validate is not None:
+                validate(synthesis_request)
+                receipt.accept()
             with stream_path.open("ab", buffering=0) as stream:
-                chunks = iter(self.model.synthesize_stream(synthesis_request))
-                for speech in chunks:
-                    chunk = _stream_pcm(speech)
-                    if not chunk:
-                        continue
-                    stream.write(chunk)
-                    break
-                else:
-                    raise RuntimeError("Speech generation returned no audio")
-                self._json(202, {"state": "started", "recording": destination.name})
-                response_started = True
-                for speech in chunks:
+                written = 0
+                for speech in self._queue().stream(
+                    self.model, synthesis_request, cancelled
+                ):
                     chunk = _stream_pcm(speech)
                     if chunk:
                         stream.write(chunk)
-            samples = np.fromfile(stream_path, dtype="<i2").astype(np.float32)
-            samples /= 32_768
+                        written += len(chunk)
+                        receipt.accept()
+                if not written:
+                    raise RuntimeError("Speech generation returned no audio")
             write_audio(
-                samples,
+                PCM16Blocks(stream_path),
                 PLAYBACK_SAMPLE_RATE,
-                destination,
+                encoded,
                 request.audio_format,
             )
+            # Checked after encoding, so a deleted recording is not recreated.
+            if cancelled():
+                raise GenerationCancelled("Speech generation was cancelled")
+            encoded.replace(destination)
             self.log_message(
                 "background speech completed in %.3fs", time.perf_counter() - started
             )
         except Exception as error:
+            if isinstance(error, GenerationCancelled) and not destination.is_file():
+                # The viewer regenerates recordings that still have a language.
+                language_path(destination).unlink(missing_ok=True)
             destination.unlink(missing_ok=True)
             stream_path.unlink(missing_ok=True)
-            if response_started:
-                self.log_error("background speech failed: %s", error)
-            else:
+            if receipt is None or receipt.reject():
                 raise
+            self.log_error("background speech failed: %s", error)
         finally:
+            encoded.unlink(missing_ok=True)
             pending.unlink(missing_ok=True)
 
     def _background_destination(
@@ -293,13 +437,24 @@ class TTSRequestHandler(BaseHTTPRequestHandler):
     def _synthesize(
         self, request: SpeechRequest
     ) -> tuple[bytes, str, str, dict[str, object]]:
-        speech = self.model.synthesize(
-            SynthesisRequest(
-                text=request.text,
-                voice=NamedVoice(request.voice),
-                speed=request.speed,
-                language=request.lang,
+        chunks = list(
+            self._queue().stream(
+                self.model,
+                SynthesisRequest(
+                    text=request.text,
+                    voice=NamedVoice(request.voice),
+                    speed=request.speed,
+                    language=request.lang,
+                ),
+                lambda: self._stopping() or self._client_disconnected(),
             )
+        )
+        if not chunks:
+            raise RuntimeError("Speech generation returned no audio")
+        speech = Speech(
+            np.concatenate([np.asarray(chunk.samples).reshape(-1) for chunk in chunks]),
+            chunks[0].sample_rate,
+            sum(chunk.elapsed_seconds for chunk in chunks),
         )
 
         with tempfile.TemporaryDirectory(prefix="agent-voice-service-") as directory:
@@ -319,6 +474,22 @@ class TTSRequestHandler(BaseHTTPRequestHandler):
                 "played": request.play,
             },
         )
+
+    def _queue(self) -> InferenceQueue:
+        server = self.server
+        assert isinstance(server, IdleHTTPServer)
+        return server.inference_queue
+
+    def _stopping(self) -> bool:
+        server = self.server
+        return isinstance(server, IdleHTTPServer) and server.stopping
+
+    def _client_disconnected(self) -> bool:
+        try:
+            readable, _, _ = select.select([self.connection], [], [], 0)
+            return bool(readable) and not self.connection.recv(1, socket.MSG_PEEK)
+        except (OSError, ValueError):
+            return True
 
     def _read_json(self) -> dict[str, Any]:
         content_type = self.headers.get("Content-Type", "")
@@ -371,6 +542,19 @@ class IdleHTTPServer(ThreadingHTTPServer):
         self._active_requests = 0
         self._activity_lock = threading.Lock()
         self._stop_requested = threading.Event()
+        self.inference_queue = InferenceQueue()
+
+    @property
+    def stopping(self) -> bool:
+        return self._stop_requested.is_set()
+
+    def server_close(self) -> None:
+        """Stop listening, then let running generations cancel and clean up."""
+        self.request_stop()
+        super().server_close()
+        deadline = time.monotonic() + SHUTDOWN_DRAIN_SECONDS
+        while self._activity_snapshot()[1] and time.monotonic() < deadline:
+            time.sleep(0.02)
 
     def process_request(
         self, request: socket.socket, client_address: tuple[str, int]
@@ -501,6 +685,16 @@ def serve(
 ) -> None:
     server = create_server(model, host, port, idle_timeout_seconds)
     recovered = _recover_interrupted_generations()
+
+    # Service start and the first CLI submission can overlap model loading.
+    # Report any load failure on the real request, which can retry initialization.
+    def warm_up() -> None:
+        try:
+            model.preload()
+        except Exception as error:
+            print(f"Model preload failed ({type(error).__name__})")
+
+    threading.Thread(target=warm_up, name="speech-preload", daemon=True).start()
     print(f"Agent Voice listening on http://{host}:{server.server_port}")
     if recovered:
         print(f"Recovered {recovered} interrupted generation(s)")

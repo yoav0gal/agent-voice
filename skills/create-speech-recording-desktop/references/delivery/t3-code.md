@@ -1,39 +1,41 @@
 # T3 Code
 
-Use this when T3 Code's `html_render` tool is available.
+Use the single receipt from `agent-voice speak --t3`. Prefer one HTML
+player on desktop and phone. Keep the generated HTML intact so the
+orange Agent Voice mark stays next to the controls.
 
-## Record
+1. For `t3_mode: inline`, use the returned player directly. For a remote
+   MP3 in `stream` mode, a phone may be unable to reach the stream even
+   when preview succeeds. Prefer a portable copy. Use the original
+   recording ID and label once with the matching command:
+   - Mac pilot (`t3_client: agent-voice-pilot`):
+     `agent-voice-pilot embed "$RECORDING_ID" --label "$LABEL"`
+   - Explicit gateway (`t3_client: agent-voice`):
+     `agent-voice embed "$RECORDING_ID" --label "$LABEL"`
 
-Omit `--wait`. When the speech service is running, the receipt includes
-`delivery.stream_url`, so playback can start while generation continues.
+   This only fetches the existing audio and may wait for it to finish.
+   Keep the initial receipt for fallback. Skip this step for explicit
+   streaming or link-only requests, an offline host or an urgent written
+   reply. Never resubmit the text, change hosts or poll. For local
+   recordings, use the original HTML on the machine that produced it.
+   Use `t3_html_path` and `t3_html_bytes` from the **same inline receipt**.
+   After `embed`, use its new HTML path for preview, render and MP3 recovery.
+   If `speak` was already inline, use its path. Never extract audio from
+   the original stream page. Keep the original `t3_client` for routing.
+2. Prefer `html_preview` with the returned `t3_html_path` as `path`, then
+   `html_render` with that path and the preview height. Check the preview
+   for a working player and the orange mark. Use the submitting machine.
+3. If T3 only accepts `html`, pass the page directly between tools when
+   `t3_html_bytes` is at most 512000. For larger pages use the native MP3
+   fallback. Respect tool denials. Never paste base64 into the chat,
+   command arguments or model context.
 
-## Deliver
-
-If `delivery` has no `browser_url`, skip the page and give the `path` and
-`agent-voice play "$path"` in the reply instead.
-
-Set `RECORDING_NAME` to the basename of `path`. Set `AUDIO_SOURCE` to
-`delivery.stream_url` when present, otherwise to `delivery.audio_url`. Set
-`PLAYER_URL` to `delivery.browser_url`.
-
-Replace the placeholders and call `html_render` with this page, the title
-`$RECORDING_NAME`, and height `130`. Skip `html_preview`; the page is fixed. T3
-shows the page above the written response, so do not mention it in the reply.
-
-```html
-<!doctype html>
-<html lang="en"><head><meta charset="utf-8"></head><body>
-<div style="box-sizing:border-box;width:min(100%,520px);color:var(--foreground)">
-  <a href="$PLAYER_URL" target="_blank" rel="noopener" style="display:block;margin:0 0 .375rem;font:700 16px/1.2 var(--font-sans);letter-spacing:-.01em;overflow-wrap:anywhere;color:inherit;text-decoration:none">$RECORDING_NAME</a>
-  <div style="display:flex;align-items:center;gap:12px;min-width:0">
-    <audio controls preload="auto" src="$AUDIO_SOURCE" onerror="document.getElementById('fallback').hidden=false" style="display:block;min-width:0;width:100%;height:42px"></audio>
-    <svg viewBox="0 0 100 100" role="img" aria-label="Agent Voice" style="display:block;flex:0 0 42px;width:42px;height:42px;fill:none;stroke:#ff6037;stroke-width:4;stroke-linecap:round;stroke-linejoin:round">
-      <path d="M8 52h4c3 0 3-7 6-7s3 13 6 13c4 0 4-25 8-25s5 35 10 35c5 0 5-37 10-37s4 31 8 31c3 0 3-16 6-16s3 6 6 6" style="stroke-width:4.5"/>
-      <path d="M78 45q6 6 0 12"/>
-      <path d="M86 40q10 12 0 24"/>
-    </svg>
-  </div>
-  <p id="fallback" hidden style="margin:.5rem 0 0;font:13px/1.4 var(--font-sans);color:var(--muted-foreground)">This frame cannot reach the recording. <a href="$PLAYER_URL" target="_blank" rel="noopener" style="color:var(--accent)">Open the web player</a></p>
-</div>
-</body></html>
-```
+For an oversized string, failed HTML playback or a native audio request, use
+`![audio](<absolute MP3 path>)` with the returned `t3_audio_path` if available.
+For an inline pilot player without that path, run
+`agent-voice-pilot audio "$T3_HTML_PATH"` with the inline path
+to extract the same MP3 locally. For an explicit gateway use
+  `agent-voice audio "$T3_HTML_PATH"` instead. If neither works, give [Listen](URL) with the HTTPS `delivery.browser_url`.
+Never give a remote listener localhost or a machine-local download link.
+Keep any requested written content below the recording. Never regenerate
+on a delivery failure or wait on a failed request before sending the text.

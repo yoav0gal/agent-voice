@@ -7,7 +7,6 @@ import shutil
 import subprocess
 import sys
 import time
-import urllib.request
 from pathlib import Path
 
 from . import __version__
@@ -72,6 +71,8 @@ def _manager_command(name: str, *arguments: str) -> list[str]:
 
 
 def _latest_version() -> str | None:
+    import urllib.request
+
     request = urllib.request.Request(
         PYPI_URL, headers={"User-Agent": f"agent-voice/{__version__}"}
     )

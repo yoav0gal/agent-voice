@@ -1,0 +1,206 @@
+{
+  "environment": {
+    "os": "Darwin 27.2.0 (arm64)",
+    "cpu": "Apple M4",
+    "logical_cpus": 10,
+    "perf_cores": 4,
+    "eff_cores": 6,
+    "ram_gb": 16.0,
+    "low_power_mode": 1,
+    "python": "3.11.15",
+    "onnxruntime": "1.32.0",
+    "ort_providers": [
+      "CoreMLExecutionProvider",
+      "AzureExecutionProvider",
+      "CPUExecutionProvider"
+    ],
+    "git_head": "3ff764e",
+    "venv_size_mb": 256.9
+  },
+  "notes": {
+    "first_bytes_vs_audible": "engine_first_bytes_ms measures when synthesize_stream yields the first PCM-ready Speech chunk (post-tempo). It does NOT equal audible playback latency.",
+    "tempo_pipeline": "All Kokoro runs preserve natural 1.0x af_heart synthesis followed by pitch-preserving change_tempo scaling for 1.5x and 2.0x."
+  },
+  "results": [
+    {
+      "engine": "kokoro",
+      "code_label": "HEAD:3ff764e",
+      "variant": "int8",
+      "license_evidence": "Apache-2.0 (Kokoro-82M weights) + MIT (kokoro-onnx)",
+      "asset_size_mb": 120.58,
+      "import_ms": 42.7,
+      "cold_validate_ms": 1.03,
+      "warm_validate_ms": 0.074,
+      "setup_ms": 91.3,
+      "load_ms": 565.0,
+      "rss_initial_mb": 53.0,
+      "rss_after_import_mb": 58.9,
+      "rss_after_load_mb": 242.8,
+      "rss_idle_after_mb": 873.5,
+      "peak_rss_mb": 873.5,
+      "session": {
+        "intra_op_num_threads": 6,
+        "inter_op_num_threads": 1,
+        "enable_cpu_mem_arena": true,
+        "providers": [
+          "CPUExecutionProvider"
+        ]
+      },
+      "runs": [
+        {
+          "sample": "short",
+          "chars": 83,
+          "speed": 1.5,
+          "phase": "cold",
+          "chunks": 1,
+          "engine_first_bytes_ms": 1235.1,
+          "engine_completion_ms": 1235.2,
+          "audio_duration_s": 2.995,
+          "rtf_vs_output": 0.412,
+          "cpu_seconds": 2.571,
+          "cpu_utilization_cores": 2.08,
+          "chunk_times_ms": [
+            1235.1
+          ],
+          "chunk_durations_s": [
+            2.995
+          ]
+        },
+        {
+          "sample": "short",
+          "chars": 83,
+          "speed": 1.5,
+          "phase": "warm",
+          "chunks": 1,
+          "engine_first_bytes_ms": 733.7,
+          "engine_completion_ms": 733.7,
+          "audio_duration_s": 2.995,
+          "rtf_vs_output": 0.245,
+          "cpu_seconds": 2.507,
+          "cpu_utilization_cores": 3.42,
+          "chunk_times_ms": [
+            733.7
+          ],
+          "chunk_durations_s": [
+            2.995
+          ]
+        },
+        {
+          "sample": "short",
+          "chars": 83,
+          "speed": 2.0,
+          "phase": "warm",
+          "chunks": 1,
+          "engine_first_bytes_ms": 742.0,
+          "engine_completion_ms": 742.1,
+          "audio_duration_s": 2.254,
+          "rtf_vs_output": 0.329,
+          "cpu_seconds": 2.578,
+          "cpu_utilization_cores": 3.47,
+          "chunk_times_ms": [
+            742.0
+          ],
+          "chunk_durations_s": [
+            2.254
+          ]
+        },
+        {
+          "sample": "short_lead",
+          "chars": 306,
+          "speed": 1.5,
+          "phase": "warm",
+          "chunks": 2,
+          "engine_first_bytes_ms": 813.4,
+          "engine_completion_ms": 2980.8,
+          "audio_duration_s": 12.816,
+          "rtf_vs_output": 0.233,
+          "cpu_seconds": 11.011,
+          "cpu_utilization_cores": 3.69,
+          "chunk_times_ms": [
+            813.4,
+            2167.3
+          ],
+          "chunk_durations_s": [
+            3.532,
+            9.284
+          ]
+        },
+        {
+          "sample": "short_lead",
+          "chars": 306,
+          "speed": 2.0,
+          "phase": "warm",
+          "chunks": 2,
+          "engine_first_bytes_ms": 825.0,
+          "engine_completion_ms": 2978.5,
+          "audio_duration_s": 9.603,
+          "rtf_vs_output": 0.31,
+          "cpu_seconds": 11.188,
+          "cpu_utilization_cores": 3.76,
+          "chunk_times_ms": [
+            825.0,
+            2153.4
+          ],
+          "chunk_durations_s": [
+            2.647,
+            6.956
+          ]
+        },
+        {
+          "sample": "long",
+          "chars": 810,
+          "speed": 1.5,
+          "phase": "warm",
+          "chunks": 5,
+          "engine_first_bytes_ms": 905.2,
+          "engine_completion_ms": 7826.4,
+          "audio_duration_s": 34.365,
+          "rtf_vs_output": 0.228,
+          "cpu_seconds": 28.862,
+          "cpu_utilization_cores": 3.69,
+          "chunk_times_ms": [
+            905.2,
+            1649.1,
+            1761.7,
+            1775.8,
+            1734.5
+          ],
+          "chunk_durations_s": [
+            3.775,
+            7.38,
+            7.903,
+            7.935,
+            7.373
+          ]
+        },
+        {
+          "sample": "long",
+          "chars": 810,
+          "speed": 2.0,
+          "phase": "warm",
+          "chunks": 5,
+          "engine_first_bytes_ms": 830.2,
+          "engine_completion_ms": 7772.0,
+          "audio_duration_s": 25.747,
+          "rtf_vs_output": 0.302,
+          "cpu_seconds": 28.819,
+          "cpu_utilization_cores": 3.71,
+          "chunk_times_ms": [
+            830.2,
+            1655.5,
+            1780.7,
+            1774.3,
+            1731.2
+          ],
+          "chunk_durations_s": [
+            2.825,
+            5.535,
+            5.919,
+            5.94,
+            5.528
+          ]
+        }
+      ]
+    }
+  ]
+}

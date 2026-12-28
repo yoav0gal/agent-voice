@@ -1,0 +1,102 @@
+{
+  "base": "87e4d23",
+  "candidate": "3db1779",
+  "python": "3.13.13",
+  "machine": "Apple M4 Mac mini, 16 GB",
+  "runs": {
+    "before": [
+      {
+        "case": "cache",
+        "items": 2000,
+        "startup_ms": 44.22,
+        "median_finish_ms": 41.4987,
+        "peak_mib": 46.95
+      },
+      {
+        "case": "cli",
+        "first_ms": 215.71,
+        "median_ms": 215.23,
+        "mean_cpu_ms": 213.03,
+        "peak_child_mib": 42.67
+      },
+      {
+        "case": "encode",
+        "pcm_mib": 24,
+        "wall_ms": 85.31,
+        "cpu_ms": 84.94,
+        "peak_mib": 242.45,
+        "sha256": "e78e465ea54424c265b0e093b40fd7e7702997aeaab32121241d0757a6d2091d"
+      },
+      {
+        "case": "encode",
+        "pcm_mib": 24,
+        "wall_ms": 88.67,
+        "cpu_ms": 85.67,
+        "peak_mib": 242.38,
+        "sha256": "e78e465ea54424c265b0e093b40fd7e7702997aeaab32121241d0757a6d2091d"
+      },
+      {
+        "case": "encode",
+        "pcm_mib": 24,
+        "wall_ms": 83.52,
+        "cpu_ms": 81.41,
+        "peak_mib": 242.61,
+        "sha256": "e78e465ea54424c265b0e093b40fd7e7702997aeaab32121241d0757a6d2091d"
+      },
+      {
+        "case": "pilot",
+        "first_ms": 426.84,
+        "median_ms": 359.53,
+        "mean_cpu_ms": 314.31,
+        "peak_child_mib": 42.41
+      }
+    ],
+    "after": [
+      {
+        "case": "cache",
+        "items": 2000,
+        "startup_ms": 30.6,
+        "median_finish_ms": 0.0065,
+        "peak_mib": 45.98
+      },
+      {
+        "case": "cli",
+        "first_ms": 108.99,
+        "median_ms": 107.79,
+        "mean_cpu_ms": 104.26,
+        "peak_child_mib": 26.59
+      },
+      {
+        "case": "encode",
+        "pcm_mib": 24,
+        "wall_ms": 59.52,
+        "cpu_ms": 59.1,
+        "peak_mib": 74.08,
+        "sha256": "e78e465ea54424c265b0e093b40fd7e7702997aeaab32121241d0757a6d2091d"
+      },
+      {
+        "case": "encode",
+        "pcm_mib": 24,
+        "wall_ms": 60.81,
+        "cpu_ms": 59.53,
+        "peak_mib": 74.06,
+        "sha256": "e78e465ea54424c265b0e093b40fd7e7702997aeaab32121241d0757a6d2091d"
+      },
+      {
+        "case": "encode",
+        "pcm_mib": 24,
+        "wall_ms": 60.33,
+        "cpu_ms": 59.33,
+        "peak_mib": 74.39,
+        "sha256": "e78e465ea54424c265b0e093b40fd7e7702997aeaab32121241d0757a6d2091d"
+      },
+      {
+        "case": "pilot",
+        "first_ms": 284.34,
+        "median_ms": 227.87,
+        "mean_cpu_ms": 180.07,
+        "peak_child_mib": 26.08
+      }
+    ]
+  }
+}

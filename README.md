@@ -12,7 +12,13 @@
 
 ---
 
-Agent Voice gives AI agents the ability to create local speech recordings.
+Agent Voice lets AI agents turn replies into replayable speech on your own hardware.
+
+**Version 0.11.0 is in review.** [Release notes](CHANGELOG.md) cover private
+generation, [English and Hebrew voices](PILOT.md), T3 playback and the
+[performance measurements](EFFICIENCY.md). The public package and skills
+commands below install the published versions. To test this branch before
+release, use a separate environment as described in the release notes.
 
 AI agents produce useful work, but they still communicate mostly through text.
 Every response competes for a developer's visual attention, so valuable work is
@@ -157,6 +163,8 @@ The CLI provides small primitives that agents can combine. Run
 | `viewer start\|stop` | Manage the local recording viewer. |
 | `controls install\|uninstall` | Install or remove the `agent-voice://` protocol handler. |
 | `serve` | Start the localhost speech API. |
+| `gateway` | Accept shared synthesis jobs behind a private HTTPS proxy. |
+| `cancel ID` | Cancel a pending gateway submission. |
 
 ### Speak
 
@@ -188,10 +196,12 @@ agent-voice speak "Here is your summary." \
 | `--play-after SECONDS` | Schedule local playback after creation, without waiting. |
 | `--controls` | Include `agent-voice://` playback control links. |
 | `--wait` | Wait for the completed recording instead of returning live links. |
+| `--local` | Override the optional remote generator for this request. |
+| `--t3` | Prepare the existing T3 embed for direct rendering. |
 | `--no-service` | Run the same Agent Voice model inside this command, then unload it. |
 | `--model-id ID`, `--variant NAME` | Select a model and build. |
 
-`speak` prints one JSON receipt with the absolute recording path, generation
+Local `speak` prints one JSON receipt with the absolute recording path, generation
 state, audio metadata, playback state (`started` or `scheduled`), and available
 delivery links. By default it returns live links while generation continues;
 pass `--wait` when the completed file is required before the command returns.
@@ -218,8 +228,9 @@ agent-voice config --reset
 Voice, speed, format, and output directory can be overridden per recording with
 `speak`.
 
-For recordings generated on another machine, configure `--viewer-base-url` as
-described below. `--reset` also restores localhost delivery links.
+Use `AGENT_VOICE_REMOTE_URL` to submit jobs to another machine. The separate
+`--viewer-base-url` setting changes local viewer links only. `--reset` clears
+saved settings but leaves environment variables in effect.
 
 ### Manage the Agent Voice service
 
@@ -280,7 +291,89 @@ Playback commands return as soon as local playback starts, or immediately with
 > which would be a better solution. For now, the viewer keeps playback and the
 > written response together in a local page. 🗒️
 
-### Listen to recordings generated on another machine
+### Generate on one computer and listen on another
+
+For selectable CPU voices and automatic English and Hebrew switching, see
+the [private pilot](PILOT.md).
+
+The optional gateway runs a shared speech service on the generating computer.
+Each client sends text and its voice, language, speed, format and label over
+HTTPS. The receiving device needs access to the private player URL. It needs
+neither the CLI nor a shared folder. Keep the existing viewer route for older
+links. Use a **separate private origin** for the gateway.
+
+Install the same build on the client and generator. Generate a random token
+once with `python -c 'import secrets; print(secrets.token_urlsafe(36))'` in a
+private terminal. Set it as `AGENT_VOICE_REMOTE_TOKEN` in both processes
+through your secret manager. Keep it out of URLs, command arguments and
+conversation transcripts.
+
+On the generator, choose a private HTTPS origin and a free loopback port.
+Configure a private TLS reverse proxy to preserve Host and Authorization and
+forward the origin root to that loopback port with response buffering off.
+Limit network access to trusted peers. Keep the local speech API, viewer,
+playback controls and lifecycle endpoints off this route.
+
+```sh
+agent-voice setup
+agent-voice gateway --origin https://voice.example:9443 --port 8780
+```
+
+On a client, set the matching origin in the agent process. The client needs
+no model download. Sending a reply from the generator itself works the same
+way.
+
+```sh
+export AGENT_VOICE_REMOTE_URL=https://voice.example:9443
+printf '%s' 'The recording is ready to share.' | agent-voice speak --t3 --speed 1.5
+agent-voice cancel "$RECORDING_ID"  # only for an unfinished submission
+agent-voice speak --local 'Use this machine for this request.'
+unset AGENT_VOICE_REMOTE_URL         # return to local generation
+```
+
+- An `accepted` receipt means the gateway saved the job. Share
+  `delivery.browser_url` for playback and replay. The stream URL serves live
+  WAV while generating and the encoded file afterward. The audio URL waits
+  for the final file and supports byte ranges. Reload the player to seek in
+  the completed recording. Anyone with private network access and a link can
+  read that recording's narration and audio. Treat these links as sensitive.
+- The CLI gives up on submission after two seconds. An ambiguous timeout
+  can leave a job running. Send the written answer immediately and avoid
+  automatic retries. Busy or offline clients never start local synthesis.
+  `--local` selects the existing local workflow for files, speaker playback,
+  controls, model overrides and `--wait`. Remote submissions use the gateway's
+  model. With `--controls` they return only HTTPS links, so a terminal skill
+  cannot accidentally start playback on the generator.
+- In T3, `--t3` writes the existing embed to a small cache on the CLI
+  computer. Preview and render one HTML player on desktop and phone,
+  with the written reply underneath. See the [T3 delivery instructions](skills/spoken-response-desktop/references/delivery/t3-code.md)
+  for threads that require a string instead of a path. The [Mac pilot](PILOT.md)
+  can embed a completed MP3 up to 12 MiB for replay without a gateway connection.
+  Its HTML player includes the orange Agent Voice mark. Native attachments
+  use the receiving app’s controls. For an unreachable stream, recover
+  the accepted MP3 once with `agent-voice embed "$RECORDING_ID"` on the
+  same explicit remote origin, or `agent-voice-pilot embed "$RECORDING_ID"`
+  for a Mac pilot profile. This read can wait up to 120 seconds for encoding.
+  It sends no speech text. Use the existing private link if the host is
+  unavailable, the recording uses another format or the host app rejects
+  the attachment.
+- The gateway accepts up to eight outstanding jobs, 8,000 characters and
+  64 KiB of JSON per request. Live audio is limited to 24 MiB of mono
+  24 kHz PCM (about 8 minutes 44 seconds). Split longer narrations.
+  Requests exceeding the audio limit are marked `.too-long` to avoid
+  repeating failed generation on playback. Split the source into shorter
+  recordings. Cancellation stops between inference chunks and invalidates that job's
+  link. Disconnecting a listener leaves the recording available for replay.
+- The dedicated `remote` directory under the Agent Voice home holds up to
+  256 MiB of encoded audio plus temporary in-flight files. Evicted audio is
+  regenerated from the original text, voice, speed, language and format with
+  the gateway's current model. Protect and back up these plaintext recipes.
+  At 10,000 recipes the gateway declines new jobs to preserve existing links.
+  To reclaim space, stop the gateway and archive selected recipes and matching
+  audio outside the directory. Those links need their recipes restored to work.
+  Keep the origin, data directory and model stable across updates.
+
+### Listen through the existing viewer
 
 Use Agent Voice 0.10.0 or newer. Run `agent-voice update` to upgrade an existing
 installation. Run Agent Voice on the remote machine and expose its recording viewer through
@@ -346,5 +439,9 @@ embedded inference.
 ### Platform limitations
 
 Prebuilt dependencies support macOS arm64/x64, Linux x64, and Windows x64.
+The Apple Silicon build requires macOS 14 or later for ONNX Runtime 1.32.
+The CPU session uses up to six threads for int8 on machines with eight or
+more logical cores. Set `AGENT_VOICE_ORT_THREADS` to a positive integer to
+override the automatic choice. See [performance checks](PERFORMANCE.md).
 Linux arm64 requires a C build toolchain for miniaudio. On Windows arm64, use
 x64 Python under emulation.

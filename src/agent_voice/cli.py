@@ -8,15 +8,9 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .client import (
-    DEFAULT_SERVICE_URL,
-    ensure_service,
-    set_service_timeout,
-    stop_service,
-    validate_service_url,
-)
 from .config import (
     DEFAULT_FORMAT,
+    DEFAULT_SERVICE_URL,
     DEFAULT_SERVICE_TIMEOUT_MINUTES,
     FORMATS,
     MAX_SPEED,
@@ -29,9 +23,7 @@ from .config import (
 from .model import ModelSelection, SpeechModel, VoiceCatalog
 from .paths import resolved_recording_dir
 from .registry import MODEL_REGISTRY
-from .speaking import SpeakRequest, Speaker
 from .updates import notify_if_update_available, run_update
-from .viewer import ensure_viewer, start_playback, stop_viewer
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -102,7 +94,9 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         help=f"pitch-preserving output speed from {MIN_SPEED} to {MAX_SPEED} (default: configured speed)",
     )
-    speak.add_argument("--lang", default="en-us", help="language tag (default: en-us)")
+    speak.add_argument(
+        "--lang", help="language tag (default: en-us, auto on the T3 pilot)"
+    )
     speak.add_argument(
         "-p",
         "--play",
@@ -127,7 +121,16 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="wait for the completed recording before returning",
     )
+    speak.add_argument(
+        "--local",
+        action="store_true",
+        help="use this computer even when AGENT_VOICE_REMOTE_URL is set",
+    )
+    speak.add_argument(
+        "--t3", action="store_true", help="prepare the in-conversation T3 audio embed"
+    )
     _add_model_arguments(speak)
+    speak.set_defaults(model_id=None)
     speak.add_argument(
         "--no-service",
         action="store_true",
@@ -135,9 +138,28 @@ def build_parser() -> argparse.ArgumentParser:
     )
     speak.add_argument(
         "--service-url",
-        default=default_service_url,
         help=f"localhost service base URL (default: {default_service_url})",
     )
+
+    gateway = subparsers.add_parser(
+        "gateway", help="serve private remote recordings behind an HTTPS proxy"
+    )
+    gateway.add_argument("--origin", required=True, help="private HTTPS origin")
+    gateway.add_argument("--port", type=_port, default=8780, help="loopback port")
+    _add_model_arguments(gateway)
+    cancel = subparsers.add_parser("cancel", help="cancel a pending remote recording")
+    cancel.add_argument("id", help="remote recording ID from speak")
+
+    embed = subparsers.add_parser(
+        "embed", help="copy an existing remote MP3 into a self-contained T3 player"
+    )
+    embed.add_argument("id", help="remote recording ID from speak")
+    embed.add_argument("--label", default="Agent Voice")
+
+    audio = subparsers.add_parser(
+        "audio", help="recover the MP3 from an existing cached T3 player"
+    )
+    audio.add_argument("page", help="path returned by embed")
 
     voices = subparsers.add_parser(
         "voices",
@@ -334,7 +356,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> None:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.command != "update":
+    if args.command not in ("speak", "cancel", "embed", "audio", "update", "gateway"):
         notify_if_update_available()
     try:
         if args.command == "setup":
@@ -345,6 +367,33 @@ def main(argv: list[str] | None = None) -> None:
                 raise SystemExit(return_code)
         elif args.command == "speak":
             _speak(args)
+        elif args.command == "gateway":
+            from .gateway import serve_gateway
+
+            try:
+                serve_gateway(_model(args), args.origin, args.port)
+            except OSError as error:
+                raise RuntimeError(
+                    f"Could not run recording gateway: {error}"
+                ) from error
+        elif args.command == "audio":
+            from .t3 import cached_audio
+
+            try:
+                print(json.dumps({"t3_audio_path": str(cached_audio(args.page))}))
+            except OSError as error:
+                raise RuntimeError("Could not recover the cached MP3") from error
+        elif args.command == "embed":
+            from .t3 import embed_recording
+
+            try:
+                print(json.dumps(embed_recording(args.id, args.label)))
+            except OSError as error:
+                raise RuntimeError("Could not save the T3 player") from error
+        elif args.command == "cancel":
+            from .remote import request_remote
+
+            print(json.dumps(request_remote({}, cancel=args.id)))
         elif args.command == "voices":
             catalog = _model(args).voice_catalog()
             print(
@@ -435,12 +484,13 @@ def _model(args: argparse.Namespace) -> SpeechModel:
 
 
 def _model_selection(args: argparse.Namespace) -> ModelSelection:
+    model_id = args.model_id or MODEL_REGISTRY.default_model_id
     legacy_variant = args.legacy_model_variant
     if legacy_variant is not None and args.variant is not None:
         raise ValueError("--model cannot be combined with --variant")
-    if legacy_variant is not None and args.model_id != MODEL_REGISTRY.default_model_id:
+    if legacy_variant is not None and model_id != MODEL_REGISTRY.default_model_id:
         raise ValueError("--model is a legacy Kokoro variant alias")
-    return MODEL_REGISTRY.select(args.model_id, legacy_variant or args.variant)
+    return MODEL_REGISTRY.select(model_id, legacy_variant or args.variant)
 
 
 def _models(args: argparse.Namespace) -> None:
@@ -478,6 +528,51 @@ def _models(args: argparse.Namespace) -> None:
 
 def _speak(args: argparse.Namespace) -> None:
     text = args.text if args.text is not None else sys.stdin.read()
+    if args.t3 and not args.local and "AGENT_VOICE_REMOTE_URL" not in os.environ:
+        from .pilot_client import configured_t3_client, speak_on_pilot
+
+        profile = configured_t3_client()
+        if profile is not None:
+            speak_on_pilot(args, text, profile)
+            return
+    if not args.local and "AGENT_VOICE_REMOTE_URL" in os.environ:
+        from .remote import request_remote, _speech_ready_text, validate_recipe
+
+        if (
+            args.output
+            or args.output_dir
+            or args.play_after is not None
+            or args.no_service
+            or args.wait
+            or args.service_url is not None
+            or args.model_id is not None
+            or args.variant
+            or args.legacy_model_variant
+        ):
+            raise ValueError(
+                "Remote speech is asynchronous. Use --local for local files, playback, --wait or model overrides."
+            )
+        defaults = load_defaults()
+        payload = {
+            "input": _speech_ready_text(text),
+            "voice": args.voice if args.voice is not None else defaults.voice,
+            "speed": args.speed if args.speed is not None else defaults.speed,
+            "lang": args.lang or "en-us",
+            "response_format": args.format or ("mp3" if args.t3 else defaults.format),
+            "label": args.label or "Agent Voice",
+        }
+        receipt = request_remote(validate_recipe(payload))
+        if args.t3 and payload["response_format"] == "mp3":
+            receipt["t3_client"] = "agent-voice"
+            receipt["t3_mode"] = "stream"
+        if args.controls:
+            receipt["warning"] = (
+                "Remote recordings use HTTPS playback. Use --local for desktop controls."
+            )
+        _print_receipt(args, receipt)
+        return
+    from .speaking import SpeakRequest, Speaker
+
     receipt = Speaker().speak(
         SpeakRequest(
             text=text,
@@ -488,15 +583,37 @@ def _speak(args: argparse.Namespace) -> None:
             format=args.format,
             voice=args.voice,
             speed=args.speed,
-            language=args.lang,
+            language=args.lang or "en-us",
             play_after=args.play_after,
             no_service=args.no_service,
-            service_url=args.service_url,
+            service_url=args.service_url
+            if args.service_url is not None
+            else os.environ.get("AGENT_VOICE_SERVICE_URL", DEFAULT_SERVICE_URL),
             controls=args.controls,
             wait=args.wait,
         )
     )
-    print(json.dumps(receipt.to_dict()))
+    _print_receipt(args, receipt.to_dict())
+
+
+def _print_receipt(args: argparse.Namespace, payload: dict) -> None:
+    if args.t3 and payload.get("delivery", {}).get("browser_url"):
+        from .t3 import prepare_t3_embed
+
+        title = (
+            Path(payload["path"]).name
+            if "path" in payload
+            else args.label or "Agent Voice"
+        )
+        try:
+            page = prepare_t3_embed(title, payload["delivery"])
+            payload["t3_html_path"] = str(page)
+            payload["t3_html_bytes"] = page.stat().st_size
+        except OSError:
+            payload["t3_mode"] = "link"
+            payload["warning"] = "Could not prepare T3 embed. Use the player URL."
+            print(payload["warning"], file=sys.stderr)
+    print(json.dumps(payload))
 
 
 def _config(args: argparse.Namespace) -> None:
@@ -553,6 +670,8 @@ def _setup(args: argparse.Namespace) -> None:
 
 
 def _play(args: argparse.Namespace) -> None:
+    from .viewer import start_playback
+
     path = args.recording.expanduser().resolve()
     if not path.is_file():
         raise FileNotFoundError(f"Recording not found: {path}")
@@ -612,6 +731,8 @@ def _configured_output_dir(value: str) -> Path | None:
 
 
 def _viewer(args: argparse.Namespace) -> None:
+    from .viewer import ensure_viewer, stop_viewer
+
     if args.viewer_action == "stop":
         report = stop_viewer()
     else:
@@ -630,6 +751,13 @@ def _viewer(args: argparse.Namespace) -> None:
 
 
 def _service(args: argparse.Namespace) -> None:
+    from .client import (
+        ensure_service,
+        set_service_timeout,
+        stop_service,
+        validate_service_url,
+    )
+
     url = validate_service_url(args.service_url)
     if args.service_action == "stop":
         stopped = stop_service(url)

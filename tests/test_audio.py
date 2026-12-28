@@ -541,3 +541,18 @@ def test_playback_controller_recovers_after_device_start_failure(tmp_path):
         controller.close()
 
     assert len(starts) == 2
+
+
+@pytest.mark.parametrize("fmt", ["wav", "mp3"])
+def test_pcm_blocks_match_previous_round_trip(tmp_path, fmt):
+    # Cover all int16 values, multiple blocks, a large block and an uneven tail.
+    raw = np.arange(-32768, 32768, dtype="<i2").tobytes() * 3
+    source = tmp_path / "speech.pcm"
+    source.write_bytes(raw)
+    legacy = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768
+    expected = write_audio(legacy, 24000, tmp_path / f"old.{fmt}", fmt).read_bytes()
+    for blocks in (source, [raw[:38], raw[38:-16], raw[-16:]]):
+        output = write_audio(
+            audio_module.PCM16Blocks(blocks), 24000, tmp_path / f"new.{fmt}", fmt
+        )
+        assert output.read_bytes() == expected

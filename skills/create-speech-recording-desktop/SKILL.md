@@ -35,7 +35,10 @@ operating system handles cleanup.
 agent-voice speak --label "$LABEL" --wait < "$RESPONSE_AS_TEXT_FILE"
 ```
 
-On OpenCode Desktop and T3 Code, omit `--wait`. On Antigravity App, follow the special
+On T3 Code, use `agent-voice speak --t3 --label "$LABEL"` once with text
+on stdin and follow the T3 delivery reference. The configured bilingual
+pilot selects the English and Hebrew voices automatically. On OpenCode
+Desktop, omit `--wait`. On Antigravity App, follow the special
 [recording and delivery instructions](references/delivery/antigravity.md).
 
 Set `LABEL` to a short subject. For an exact requested filename, replace
@@ -56,15 +59,15 @@ Use the first matching delivery reference:
 
 ## Remote delivery
 
-Remote delivery requires Agent Voice 0.10.0 or newer. Run `agent-voice update`
-if an installed version does not recognize `--viewer-base-url`.
-
-When `delivery.browser_url` uses HTTPS, or generation runs on another machine,
-return the HTTPS player URL as `[Listen](URL)`. This takes precedence over the
-local delivery examples. Local file paths and desktop controls refer to the generating
-machine; omit them from remote delivery. Do not use `-p` to play on that machine
-unless the user asks. A localhost URL needs a configured private proxy and
-`agent-voice config --viewer-base-url HTTPS_ORIGIN` before remote delivery works.
+For T3 Code, follow the T3 reference above. In other apps, when
+`AGENT_VOICE_REMOTE_URL` is configured, use asynchronous `speak`
+without `--wait`, local output options or speaker playback. Never print the
+token. A receipt with state `accepted` is enough to deliver the link.
+For an HTTPS `delivery.browser_url`, put [Listen](URL) above the response.
+Omit machine paths, loopback links and desktop controls for remote listeners.
+If there is no usable HTTPS link for a remote listener, mention that audio is
+unavailable and proceed with the text. Do not poll, retry or start another
+generation on failure.
 
 ## Setup
 

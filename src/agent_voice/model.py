@@ -4,10 +4,11 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Literal, Protocol, TypeAlias
+from typing import TYPE_CHECKING, Literal, Protocol, TypeAlias
 
-import numpy as np
-from numpy.typing import NDArray
+if TYPE_CHECKING:
+    import numpy as np
+    from numpy.typing import NDArray
 
 
 @dataclass(frozen=True)
@@ -142,7 +143,15 @@ class UnsupportedCapability(ValueError):
     """Raised when a speech model cannot honor a requested capability."""
 
 
-class SpeechModel(Protocol):
+class StreamingModel(Protocol):
+    def preload(self) -> None: ...
+
+    def validate(self, request: SynthesisRequest) -> None: ...
+
+    def synthesize_stream(self, request: SynthesisRequest) -> Iterator[Speech]: ...
+
+
+class SpeechModel(StreamingModel, Protocol):
     @property
     def descriptor(self) -> ModelDescriptor: ...
 
@@ -153,5 +162,3 @@ class SpeechModel(Protocol):
     def voice_catalog(self) -> VoiceCatalog: ...
 
     def synthesize(self, request: SynthesisRequest) -> Speech: ...
-
-    def synthesize_stream(self, request: SynthesisRequest) -> Iterator[Speech]: ...
